@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -81,6 +81,8 @@ public sealed class AppSettings
     /// <summary>Look for a new release on GitHub about once a day.</summary>
     public bool AutoUpdate { get; set; } = true;
     public bool AnimeNsfwFilter { get; set; } = true;
+    /// <summary>"Pour toi": learn from what the user looks at, downloads and keeps (stays on this PC).</summary>
+    public bool Personalize { get; set; } = true;
     /// <summary>auto (language of Windows) | fr | en</summary>
     public string Language { get; set; } = "auto";
     public List<string> CatalogUrls { get; set; } = new();
@@ -104,6 +106,8 @@ public sealed class RemoteItem
     public int Height { get; set; }
     public string? Author { get; set; }
     public string? Page { get; set; }
+    /// <summary>"Pour toi": the theme that brought this wallpaper (sent back with what the user does with it).</summary>
+    public string? Via { get; set; }
     [JsonIgnore] public List<(int w, int h, string url)> Variants { get; set; } = new();
 }
 

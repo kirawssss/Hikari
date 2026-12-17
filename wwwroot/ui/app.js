@@ -62,6 +62,8 @@
         case "search":
           if (a.source === "pexels") return { items: [], hasMore: false, error: "NEEDKEY:pexels" };
           return { items: Array.from({ length: 18 }, (_, i) => ({ source: a.source, remoteId: a.page + "-" + i, title: ["Sakura street", "Night city", "Lofi room", "Sunset sea", "Starry sky", "Rainy alley"][i % 6], type: a.source === "wallhaven" ? "image" : "video", thumb: grad(i), url: "", width: 3840, height: 2160, author: "demo" })), hasMore: a.page < 3 };
+        case "taste": (window.__mockTaste ||= []).push(...a.events); return null;
+        case "tasteTop": return [{ feature: "rain", pref: 0.6 }, { feature: "cyberpunk", pref: 0.5 }, { feature: "night", pref: 0.3 }];
         default: return null;
       }
     },
@@ -73,7 +75,7 @@
   const st = {
     settings: {}, monitors: [], library: [], playlists: [], paused: false, cacheBytes: 0, version: "", update: null, updHidden: "",
     target: "all", page: "discover",
-    discover: { kind: "video", source: "allvideo", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0 },
+    discover: { kind: "video", source: "foryou", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0 },
     libFilter: "all", libQuery: "",
     downloads: new Map(),
     selMonitor: null,
@@ -424,6 +426,7 @@
   // DISCOVER
   // ======================================================================
   const SOURCES = [
+    { v: "foryou", kind: "both", label: "Pour toi", icon: "heart", desc: "Choisis pour toi d'après ce que tu regardes, ouvres, télécharges et gardes. Plus tu explores, plus c'est juste. Tout reste sur ton PC." },
     { v: "allimage", kind: "image", label: "Tous les sites", icon: "search", desc: "Tous les fonds d'écran en une seule recherche : wallhaven, UHDPaper, WallpapersCraft, WallpaperCave, Desktop Nexus, Wallpapers.com." },
     { v: "allvideo", kind: "video", label: "Tous les sites", icon: "search", desc: "Tous les fonds animés en une seule recherche : MotionBGs, MoeWalls, DesktopHut, Wallpaper Waifu, LiveWallpapers4Free (et Pexels, Pixabay si tu as une clé)." },
     { v: "wallgeneral", kind: "image", label: "Fonds d'écran", icon: "image", desc: "Paysages, villes, espace, nature, art numérique, minimalisme : des centaines de milliers de fonds en haute définition, animés par Hikari." },
@@ -473,9 +476,55 @@
   };
 
   function resetDiscover() { Object.assign(st.discover, { page: 1, items: [], hasMore: false, error: null }); st.discover.token++; }
+  const personalize = () => st.settings.personalize !== false;
+  const tagsOf = (d) => d.source === "foryou" ? TAGS["all" + d.kind] : TAGS[d.source] || [];
+
+  // ---------------- "Pour toi": what the user looks at (sent to Hikari, kept on this PC) ----------------
+  // A card counts as seen once 60 % of it stays on screen for 0.8 s; a hover counts once the cursor rests 1.2 s;
+  // an opened preview counts, and so does how long it stays open. Downloads, favourites and deletions are seen by Hikari itself.
+  const taste = (() => {
+    let queue = [], timer = 0;
+    const seen = new Set(), visible = new Map();
+    const pack = (it) => ({ source: it.source, remoteId: it.remoteId, title: it.title, type: it.type, width: it.width, height: it.height, via: it.via || "" });
+    const flush = () => { clearTimeout(timer); timer = 0; if (!queue.length) return; const events = queue; queue = []; call("taste", { events }).catch(() => {}); };
+    const push = (kind, it, ms) => {
+      if (!personalize() || !it || !it.remoteId) return;
+      queue.push({ kind, item: pack(it), ms: Math.round(ms || 0), query: st.discover.source === "foryou" ? "" : st.discover.query });
+      if (queue.length >= 60) flush(); else if (!timer) timer = setTimeout(flush, 4000);
+    };
+    const io = new IntersectionObserver((ents) => {
+      for (const e of ents) {
+        const c = e.target;
+        if (e.isIntersecting && e.intersectionRatio >= 0.6) {
+          if (!visible.has(c)) visible.set(c, setTimeout(() => { visible.delete(c); io.unobserve(c); const k = c.dataset.key; if (!seen.has(k)) { seen.add(k); push("impression", c._it); } }, 800));
+        } else if (visible.has(c)) { clearTimeout(visible.get(c)); visible.delete(c); }
+      }
+    }, { root: page, threshold: [0, 0.6] });
+    addEventListener("beforeunload", flush);
+    return {
+      push, flush,
+      watch(card) { if (personalize() && !seen.has(card.dataset.key)) io.observe(card); },
+      reset() { seen.clear(); },
+    };
+  })();
+  // hovers that last
+  let dwellCard = null, dwellAt = 0;
+  page.addEventListener("pointerover", (e) => {
+    const c = e.target.closest(".card");
+    if (!c || c === dwellCard || !c._it) return;
+    dwellCard = c; dwellAt = performance.now();
+  });
+  page.addEventListener("pointerout", (e) => {
+    const c = e.target.closest(".card");
+    if (!c || c !== dwellCard || c.contains(e.relatedTarget)) return;
+    const ms = performance.now() - dwellAt;
+    dwellCard = null;
+    if (ms >= 1200 && performance.now() - scrolledAt > 300) taste.push("dwell", c._it, ms);
+  });
 
   PAGES.discover = (el) => {
     const d = st.discover;
+    if (d.source === "foryou" && !personalize()) { d.source = "all" + d.kind; resetDiscover(); }
     const src = SOURCES.find((s) => s.v === d.source);
     el.appendChild(h(`<div class="hero"><div><h1>Découvrir</h1><p>${esc(src.desc)}</p></div></div>`));
 
@@ -484,10 +533,11 @@
     const kindBox = h(`<div class="glass pill" style="padding:4px;height:44px;display:flex;align-items:center"></div>`);
     kindBox.appendChild(seg([{ v: "image", label: "Images", icon: "image" }, { v: "video", label: "Vidéos", icon: "film" }], d.kind, (v) => {
       d.kind = v; if (src.kind !== "both") d.source = SOURCES.find((s) => s.kind === v).v;
+      if (d.source === "foryou") taste.reset();
       d.query = ""; resetDiscover(); render();
     }));
     tb.appendChild(kindBox);
-    const srcBox = h(`<select class="input src-pick glass" title="Site">${SOURCES.filter((s) => s.kind === d.kind || s.kind === "both").map((s) => `<option value="${s.v}" ${s.v === d.source ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>`);
+    const srcBox = h(`<select class="input src-pick glass" title="Site">${SOURCES.filter((s) => (s.kind === d.kind || s.kind === "both") && (s.v !== "foryou" || personalize())).map((s) => `<option value="${s.v}" ${s.v === d.source ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>`);
     srcBox.addEventListener("change", () => { d.source = srcBox.value; d.query = ""; resetDiscover(); render(); });
     tb.appendChild(srcBox);
     const search = h(`<label class="search glass">${icon("search")}<input placeholder="${d.source === "wallhaven" ? "Rechercher : personnage, anime, ambiance…" : d.kind === "image" ? "Rechercher : montagne, ville, espace…" : "Rechercher des vidéos…"}" value="${esc(d.query)}"></label>`);
@@ -518,17 +568,17 @@
     el.appendChild(tb);
 
     const chips = h(`<div class="chips"></div>`);
-    for (const t of TAGS[d.source]) {
+    for (const t of tagsOf(d)) {
       const c = h(`<button class="chip">${esc(t)}</button>`);
       c.addEventListener("click", () => { inp.value = d.query === t ? "" : t; d.query = inp.value; resetDiscover(); renderResults(); markChips(); });
       chips.appendChild(c);
     }
     const markChips = () => $$(".chip", chips).forEach((c) => c.classList.toggle("on", c.textContent === d.query));
     markChips();
-    if (TAGS[d.source].length) el.appendChild(chips);
+    if (tagsOf(d).length) el.appendChild(chips);
 
     el.appendChild(h(`<div id="results"></div>`));
-    el.appendChild(h(`<div class="note">${d.source === "wallhaven" || d.source === "wallgeneral" ? "Images : wallhaven.cc (filtre tout public actif)" : d.source === "allvideo" || d.source === "allimage" ? "Les sites partenaires ont donné leur accord. Chaque fond indique d'où il vient." : CREDIT[d.source] ? `${d.kind === "image" ? "Fonds d'écran" : "Fonds animés"} fournis par ${CREDIT[d.source]}, avec leur accord` : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
+    el.appendChild(h(`<div class="note">${d.source === "foryou" ? "Hikari apprend de ce que tu regardes, sur ce PC uniquement. Rien n'est envoyé. Tu peux tout effacer dans les réglages." : d.source === "wallhaven" || d.source === "wallgeneral" ? "Images : wallhaven.cc (filtre tout public actif)" : d.source === "allvideo" || d.source === "allimage" ? "Les sites partenaires ont donné leur accord. Chaque fond indique d'où il vient." : CREDIT[d.source] ? `${d.kind === "image" ? "Fonds d'écran" : "Fonds animés"} fournis par ${CREDIT[d.source]}, avec leur accord` : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
     if (d.items.length) renderResults(true); else renderResults();
   };
 
@@ -563,7 +613,8 @@
     const skels = Array.from({ length: d.page === 1 ? 12 : 6 }, () => h(`<div class="skeleton"></div>`));
     skels.forEach((s) => grid.appendChild(s));
     let res;
-    try { res = await call("search", { source: d.source, query: d.query, page: d.page, orientation: d.orientation, sort: d.sort }); }
+    taste.flush();   // so a new "Pour toi" page already knows what was just looked at
+    try { res = await call("search", { source: d.source, kind: d.kind, query: d.query, page: d.page, orientation: d.orientation, sort: d.sort }); }
     catch (e) { res = { items: [], error: e.message }; }
     d.loading = false;
     if (token !== d.token || !document.body.contains(box)) return;
@@ -629,6 +680,7 @@
       <div class="badges">
         <span class="badge">${icon(it.type === "video" ? "film" : "image")}${esc(resLabel(it.width, it.height) || (it.type === "video" ? "Vidéo" : "Image"))}</span>
         ${inLib ? `<span class="badge ok">${icon("check")}Téléchargé</span>` : ""}
+        ${it.via && st.discover.source === "foryou" ? `<span class="badge" title="Thème : ${esc(it.via)}">${icon("heart")}${esc(it.via)}</span>` : ""}
       </div>
       <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(creditOf(it) || it.author || it.source)}</small></div>
         <div class="acts">
@@ -645,6 +697,8 @@
       if (act === "apply") return downloadRemote(it, c, true, e.target.closest("button"));
       openLightbox(it, c);
     });
+    c._it = it;
+    taste.watch(c);
     return c;
   }
 
@@ -658,7 +712,7 @@
     st.downloads.set(key, 0);
     if (card) setCardProgress(card, 0);
     try {
-      const item = await call("download", { item: it, apply: apply ? st.target : "" });
+      const item = await call("download", { item: it, apply: apply ? st.target : "", query: st.discover.source === "foryou" ? "" : st.discover.query });
       it.libraryId = item.id;
       if (!libById(item.id)) st.library.unshift(item);
       updateNavCount();
@@ -702,7 +756,14 @@
       if (it.type === "image" && it.url && it.source === "wallhaven") { const full = new Image(); full.onload = () => (img.src = it.url); full.src = it.url; }
       box.appendChild(img);
     }
-    const close = () => { wrap.style.animation = "fadeIn .2s reverse forwards"; setTimeout(() => wrap.remove(), 200); };
+    taste.push("open", it);
+    const openedAt = performance.now();
+    let closed = false;
+    const close = () => {
+      if (closed) return; closed = true;
+      taste.push("look", it, performance.now() - openedAt);
+      wrap.style.animation = "fadeIn .2s reverse forwards"; setTimeout(() => wrap.remove(), 200);
+    };
     wrap.addEventListener("click", (e) => {
       if (e.target === wrap) return close();
       const a = e.target.closest("[data-a]")?.dataset.a;
@@ -1462,6 +1523,28 @@
       line("Guide de démarrage", "Revoir la visite rapide de Hikari", (() => { const b = h(`<button class="btn">${icon("sparkles")}<span>Revoir le guide</span></button>`); b.onclick = () => startTour(); return b; })()),
       line("Animations réduites", "Interface plus sobre, moins d'effets", toggle(S.reducedMotion, (v) => { S.reducedMotion = v; document.body.classList.toggle("reduced", v); applyUiBg(); saveSettings(); })),
       line("Fond de l'interface", "Graphe : des nœuds reliés qui suivent ta souris (clique dans le vide pour les disperser). Aurore : des nappes de couleur.", seg([{ v: "graph", label: "Graphe", icon: "globe" }, { v: "aurora", label: "Aurore", icon: "sparkles" }], S.uiBackground || "graph", (v) => { S.uiBackground = v; applyUiBg(); saveSettings(); })));
+
+    // "Pour toi": on by default, private, and easy to see and erase
+    const fy = card("heart", "Pour toi");
+    const tastesBox = h(`<div class="chips" style="margin:0"></div>`);
+    const showTastes = async () => {
+      tastesBox.innerHTML = "";
+      if (!personalize()) return;
+      let top = [];
+      try { top = (await call("tasteTop")) || []; } catch { }
+      if (!top.length) { tastesBox.appendChild(h(`<small style="color:var(--ink-3)">Rien encore : explore « Pour toi » ou Découvrir, Hikari apprendra.</small>`)); return; }
+      for (const t of top) tastesBox.appendChild(h(`<span class="chip on" style="cursor:default">${esc(t.feature)}</span>`));
+    };
+    fy.append(
+      line("Recommandations « Pour toi »", "Hikari retient les fonds que tu regardes, ouvres, télécharges et gardes pour t'en proposer d'autres. Tout reste sur ce PC, rien n'est envoyé.",
+        toggle(personalize(), (v) => { S.personalize = v; saveSettings(); showTastes(); if (!v && st.discover.source === "foryou") { st.discover.source = "all" + st.discover.kind; resetDiscover(); } })),
+      h(`<div class="section-title" style="margin:0">Ce que Hikari pense que tu aimes</div>`), tastesBox,
+      line("Oublier mes goûts", "Efface tout ce que Hikari a appris. « Pour toi » repart de zéro.", (() => {
+        const b = h(`<button class="btn">${icon("trash")}<span>Oublier</span></button>`);
+        b.onclick = async () => { await call("tasteForget"); taste.reset(); toast("Hikari a tout oublié", "ok", "check"); showTastes(); };
+        return b;
+      })()));
+    showTastes();
 
     const keys = card("key", "Bibliothèques en ligne");
     const keyField = (label, field, url, hint) => {

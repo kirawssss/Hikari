@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -27,6 +27,7 @@ internal sealed class UiBridge : IDisposable
         _mgr = mgr;
         _window = window;
         _sources = new Sources(() => _mgr.Settings);
+        Taste.Shared.Enabled = _mgr.Settings.Personalize;
         _core.WebMessageReceived += OnMessage;
         _mgr.StateChanged += OnStateChanged;
         _mgr.Library.Changed += OnLibraryChanged;
@@ -83,6 +84,7 @@ internal sealed class UiBridge : IDisposable
 
     public void Dispose()
     {
+        Taste.Shared.SaveNow();
         _mgr.StateChanged -= OnStateChanged;
         _mgr.Library.Changed -= OnLibraryChanged;
         _mgr.DataForUi -= OnData;
@@ -133,6 +135,8 @@ internal sealed class UiBridge : IDisposable
         try { _core.PostWebMessageAsJson(Json.Serialize(new { t = "reply", id, ok, data, error })); } catch { }
     }
 
+    private static Taste.Thing ThingOf(WallpaperItem i) => new(i.Source, i.RemoteId ?? i.Id, i.Title, i.Type, i.Width, i.Height);
+
     private static string Str(JsonElement a, string name, string def = "") =>
         a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : def;
     private static int Int(JsonElement a, string name, int def = 0) =>
@@ -177,12 +181,29 @@ internal sealed class UiBridge : IDisposable
                 _searchCts?.Cancel();
                 _searchCts = new CancellationTokenSource();
                 var source = Str(a, "source");
-                var res = await _sources.SearchAsync(source, Str(a, "query"), Math.Max(1, Int(a, "page", 1)), Str(a, "orientation", "landscape"), Str(a, "sort", "top"), _searchCts.Token);
+                var query = Str(a, "query");
+                int page = Math.Max(1, Int(a, "page", 1));
+                var orientation = Str(a, "orientation", "landscape");
+                var token = _searchCts.Token;
+                if (page == 1 && query.Trim().Length > 0) Taste.Shared.RecordSearch(query);
+                SearchResult res;
+                if (source == "foryou")
+                {
+                    // "Pour toi": themes chosen from the user's taste, searched on every site of this kind, then ranked
+                    var kind = Str(a, "kind", "video") == "image" ? "image" : "video";
+                    Taste.Shared.SeedFrom(lib.All);
+                    var (picks, more) = await Taste.Shared.RecommendAsync(kind, orientation, page, query,
+                        (q, p) => _sources.SearchEverySiteAsync(kind, q, p, orientation, TimeSpan.FromSeconds(5), token),
+                        r => lib.FindRemote(r.Source, r.RemoteId) != null);
+                    foreach (var p in picks) p.Item.Via = p.Via;
+                    res = new SearchResult { Items = picks.Select(p => p.Item).ToList(), HasMore = more };
+                }
+                else res = await _sources.SearchAsync(source, query, page, orientation, Str(a, "sort", "top"), token);
                 return new
                 {
                     items = res.Items.Select(r => new
                     {
-                        r.Source, r.RemoteId, r.Title, r.Type, r.Thumb, r.Preview, r.Url, r.Width, r.Height, r.Author, r.Page,
+                        r.Source, r.RemoteId, r.Title, r.Type, r.Thumb, r.Preview, r.Url, r.Width, r.Height, r.Author, r.Page, r.Via,
                         libraryId = lib.FindRemote(r.Source, r.RemoteId)?.Id,
                     }).ToList(),
                     res.HasMore, res.Error,
@@ -201,6 +222,9 @@ internal sealed class UiBridge : IDisposable
                         p => _window.Dispatcher.InvokeAsync(() => Emit("download", new { key, progress = p })), cts.Token);
                     var monitor = Str(a, "apply");
                     if (monitor != "") _mgr.Apply(item.Id, monitor);
+                    var thing = new Taste.Thing(r.Source, r.RemoteId, r.Title, r.Type, r.Width, r.Height, Str(a, "query"), r.Via);
+                    Taste.Shared.Record("download", thing);
+                    if (monitor != "") Taste.Shared.Record("apply", thing);
                     return ItemJson(item);
                 }
                 finally { Downloads.TryRemove(key, out _); }
@@ -252,7 +276,33 @@ internal sealed class UiBridge : IDisposable
 
             case "apply":
                 _mgr.Apply(Str(a, "itemId"), Str(a, "monitor", "all"));
+                if (lib.Get(Str(a, "itemId")) is { } applied) Taste.Shared.Record("apply", ThingOf(applied));
                 return null;
+
+            case "taste":
+            {
+                // what the user looked at in Discover: shown cards, hovers they stayed on, previews opened
+                if (a.TryGetProperty("events", out var evs) && evs.ValueKind == JsonValueKind.Array)
+                    foreach (var ev in evs.EnumerateArray().Take(400))
+                    {
+                        var it = ev.GetProperty("item");
+                        var w = it.TryGetProperty("width", out var wv) && wv.ValueKind == JsonValueKind.Number ? wv.GetInt32() : 0;
+                        var h = it.TryGetProperty("height", out var hv) && hv.ValueKind == JsonValueKind.Number ? hv.GetInt32() : 0;
+                        var thing = new Taste.Thing(Str(it, "source"), Str(it, "remoteId"), Str(it, "title"), Str(it, "type", "video"), w, h,
+                            Str(ev, "query") is { Length: > 0 } q ? q : null, Str(it, "via") is { Length: > 0 } via ? via : null);
+                        double ms = ev.TryGetProperty("ms", out var mv) && mv.ValueKind == JsonValueKind.Number ? mv.GetDouble() : 0;
+                        var kind = Str(ev, "kind");
+                        if (kind is "impression" or "dwell" or "open" or "look") Taste.Shared.Record(kind, thing, ms);
+                    }
+                return null;
+            }
+
+            case "tasteForget":
+                Taste.Shared.Forget();
+                return null;
+
+            case "tasteTop":
+                return Taste.Shared.TopTastes(10).Select(t => new { feature = t.Feature.TrimStart('#'), t.Pref }).ToList();
 
             case "applyPlaylist":
                 _mgr.ApplyPlaylist(Str(a, "playlistId"), Str(a, "monitor", "all"));
@@ -282,12 +332,14 @@ internal sealed class UiBridge : IDisposable
                 var item = lib.Get(Str(a, "itemId")) ?? throw new InvalidOperationException("Introuvable");
                 item.Favorite = Bool(a, "value");
                 lib.Save();
+                Taste.Shared.Record(item.Favorite ? "favorite" : "unfavorite", ThingOf(item));
                 return null;
             }
 
             case "remove":
             {
                 var itemId = Str(a, "itemId");
+                if (lib.Get(itemId) is { } gone) Taste.Shared.Record("remove", ThingOf(gone));
                 if (lib.Remove(itemId)) _mgr.OnItemRemoved(itemId);
                 return null;
             }
@@ -324,6 +376,7 @@ internal sealed class UiBridge : IDisposable
             {
                 var s = a.GetProperty("settings").Deserialize<AppSettings>(Json.Options)!;
                 _mgr.UpdateSettings(s);
+                Taste.Shared.Enabled = _mgr.Settings.Personalize;
                 return _mgr.Settings;
             }
 

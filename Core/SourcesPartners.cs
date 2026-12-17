@@ -31,6 +31,45 @@ public sealed partial class Sources
         return Mix(parts, "Connexion impossible aux sites de fonds d'écran.");
     }
 
+    /// <summary>
+    /// "Pour toi": one theme on every site of a kind, each site given <paramref name="perSite"/> to answer. A slow site
+    /// is left out of this page rather than holding it back.
+    /// </summary>
+    public async Task<List<RemoteItem>> SearchEverySiteAsync(string kind, string q, int page, string orientation, TimeSpan perSite, CancellationToken ct)
+    {
+        var s = _settings();
+        var sites = new List<(string Name, Func<CancellationToken, Task<SearchResult>> Run)>();
+        if (kind == "image")
+        {
+            sites.Add(("wallhaven", c => Wallhaven(q, page, orientation, "top", "110", c)));
+            sites.Add(("uhdpaper", c => UhdPaper(q, page, orientation, c)));
+            sites.Add(("wallpaperscraft", c => WallpapersCraft(q, page, orientation, c)));
+            sites.Add(("wallpapercave", c => WallpaperCave(q, page, orientation, c)));
+            sites.Add(("desktopnexus", c => DesktopNexus(q, page, orientation, c)));
+            sites.Add(("wallpaperscom", c => WallpapersCom(q, page, orientation, c)));
+        }
+        else
+        {
+            sites.Add(("motionbgs", c => MotionBgs(q, page, orientation, c)));
+            sites.Add(("moewalls", c => WpWalls("moewalls", q, page, orientation, c)));
+            sites.Add(("desktophut", c => DesktopHut(q, page, orientation, c)));
+            sites.Add(("wallpaperwaifu", c => WpWalls("wallpaperwaifu", q, page, orientation, c)));
+            sites.Add(("livewallpapers4free", c => LiveWallpapers4Free(q, page, orientation, c)));
+            if (!string.IsNullOrWhiteSpace(s.PexelsKey)) sites.Add(("pexels", c => Pexels(q, page, orientation, c)));
+            if (!string.IsNullOrWhiteSpace(s.PixabayKey)) sites.Add(("pixabay", c => Pixabay(q, page, orientation, c)));
+        }
+        var parts = await Task.WhenAll(sites.Select(async site =>
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(perSite);
+            try { return await site.Run(cts.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new SearchResult(); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e) { Paths.Log($"Search {site.Name}: {e.Message}"); return new SearchResult(); }
+        }));
+        return Mix(parts, "").Items;
+    }
+
     private static string Clean(string s) => WebUtility.HtmlDecode(s ?? "").Trim();
     private static string Slug(string q) => string.Join("-", (q ?? "").ToLowerInvariant()
         .Split(new[] { ' ', '-', '_' }, StringSplitOptions.RemoveEmptyEntries)
