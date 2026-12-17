@@ -359,38 +359,34 @@
   }
 
   function kick() {
-    if (!raf && wantsLoop()) { lastFrame = 0; lastTick = motionAt = performance.now(); raf = requestAnimationFrame(loop); }
+    if (!raf && wantsLoop()) { lastFrame = 0; lastTick = performance.now(); raf = requestAnimationFrame(loop); }
   }
 
-  // Two paces. Moving the picture (mouse parallax, slow zoom, the widgets pinned to it) is only a transform, cheap:
-  // it is done at every refresh of the screen (180 times a second on a 180 Hz screen), so it glides in small steps.
-  // The drawing work (shaders, effects, the fade between video pictures, widget animations) keeps the FPS limit.
-  let motionAt = 0, mediaTf = "";
   function loop(now) {
     raf = 0;
     if (!wantsLoop()) return;
     raf = requestAnimationFrame(loop);
-    const mdt = Math.max(0, Math.min(0.1, (now - (motionAt || now)) / 1000));
-    motionAt = now;
     const minDelta = fps > 0 ? 1000 / fps - 1.5 : 0;
-    const draw = !lastFrame || now - lastFrame >= minDelta;
-
-    // mouse: the position arrives 30 times a second. Two smoothing stages in a row: the speed changes gently too,
-    // where a single stage gave a small jolt at each new position.
-    const k = 1 - Math.exp(-mdt * 9);
-    mouse.mx = (mouse.mx ?? mouse.tx ?? 0.5) + ((mouse.tx ?? 0.5) - (mouse.mx ?? mouse.tx ?? 0.5)) * k;
-    mouse.my = (mouse.my ?? mouse.ty ?? 0.5) + ((mouse.ty ?? 0.5) - (mouse.my ?? mouse.ty ?? 0.5)) * k;
-    mouse.x += (mouse.mx - mouse.x) * k;
-    mouse.y += (mouse.my - mouse.y) * k;
-    audio.sb += (audio.bass - audio.sb) * (1 - Math.exp(-mdt * 12));
+    if (lastFrame && now - lastFrame < minDelta) return;
+    lastFrame = now;
+    const dt = Math.min(0.1, (now - lastTick) / 1000);
+    lastTick = now;
     engine.mouse.x = mouse.x; engine.mouse.y = mouse.y;
+    if (!layer) { engine.bg = null; engine.frame(dt); return; }
     // the wallpaper's speed (0.1× to 10×) drives everything that moves in it: shader time, slow zoom, effects
-    if (layer) clock += mdt * (layer.type === "html" ? 1 : speedOf());
+    const sp = layer.type === "html" ? 1 : speedOf();
+    clock += dt * sp;
+
+    // ease mouse & audio
+    mouse.x += (mouse.tx - mouse.x) * Math.min(1, dt * 4);
+    mouse.y += (mouse.ty - mouse.y) * Math.min(1, dt * 4);
+    if (performance.now() - audioStamp > 400) { audio.bass *= 0.9; audio.mid *= 0.9; audio.high *= 0.9; for (let i = 0; i < 48; i++) audio.b[i] *= 0.9; }
+    audio.sb += (audio.bass - audio.sb) * Math.min(1, dt * 12);
     const ar = S.audioReact || 0;
     const a = { bass: audio.sb * ar, mid: audio.mid * ar, high: audio.high * ar };
 
     // media transform: parallax + ken burns + bass pulse
-    if (layer && layer.type !== "html") {
+    if (layer.type !== "html") {
       let scale = 1, tx = 0, ty = 0;
       if (S.parallax > 0) {
         scale += S.parallax * 0.08;
@@ -403,21 +399,13 @@
         ty += Math.cos(clock * 0.027) * 14;
       }
       scale += a.bass * 0.035;
-      const tf = scale !== 1 || tx || ty ? `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(4)})` : "";
-      if (tf !== mediaTf || layer.media.style.transform !== tf) { layer.media.style.transform = tf; mediaTf = tf; }
+      if (scale !== 1 || tx || ty) layer.media.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
       // Widgets pinned to the wallpaper follow the same motion, relative to the resting framing
       // (mouse centred, no beat) so the editor layout stays the reference.
       const rest = 1 + (S.parallax > 0 ? S.parallax * 0.08 : 0) + (S.kenburns ? 0.06 : 0);
       engine.bg = editing() ? null : { s: scale / rest, tx, ty };
     } else engine.bg = null;
-    if (!draw) { engine.frame(mdt, true); return; }   // between two drawn frames: widgets only follow the motion
-
-    lastFrame = now;
-    const dt = Math.min(0.1, (now - lastTick) / 1000);
-    lastTick = now;
-    if (performance.now() - audioStamp > 400) { audio.bass *= 0.9; audio.mid *= 0.9; audio.high *= 0.9; for (let i = 0; i < 48; i++) audio.b[i] *= 0.9; }
     engine.frame(dt);
-    if (!layer) return;
     // clickable areas move with the wallpaper: keep the desktop hit-test current
     if (engine.bg && now - (loop.hitAt || 0) > 300) { loop.hitAt = now; scheduleHits(); }
 
