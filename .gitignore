@@ -10,7 +10,6 @@ publish/
 
 # Local tool state (contains machine-specific paths)
 .impeccable/
-.claude/
 
 # OS
 Thumbs.db
