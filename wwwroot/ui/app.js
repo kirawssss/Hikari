@@ -424,20 +424,29 @@
   // DISCOVER
   // ======================================================================
   const SOURCES = [
-    { v: "allimage", kind: "image", label: "Tout", icon: "search", desc: "Tous les fonds d'écran en une seule recherche : paysages, villes, espace, art, anime…" },
-    { v: "allvideo", kind: "video", label: "Tout", icon: "search", desc: "Tous les fonds animés en une seule recherche : MotionBGs, MoeWalls, DesktopHut, Wallpaper Waifu (et Pexels, Pixabay si tu as une clé)." },
+    { v: "allimage", kind: "image", label: "Tous les sites", icon: "search", desc: "Tous les fonds d'écran en une seule recherche : wallhaven, UHDPaper, WallpapersCraft, WallpaperCave, Desktop Nexus, Wallpapers.com." },
+    { v: "allvideo", kind: "video", label: "Tous les sites", icon: "search", desc: "Tous les fonds animés en une seule recherche : MotionBGs, MoeWalls, DesktopHut, Wallpaper Waifu, LiveWallpapers4Free (et Pexels, Pixabay si tu as une clé)." },
     { v: "wallgeneral", kind: "image", label: "Fonds d'écran", icon: "image", desc: "Paysages, villes, espace, nature, art numérique, minimalisme : des centaines de milliers de fonds en haute définition, animés par Hikari." },
     { v: "wallhaven", kind: "image", label: "Anime", icon: "sparkles", desc: "Des centaines de milliers d'illustrations anime et manga, animées par Hikari : parallaxe, pétales de sakura, pluie, lucioles…" },
     { v: "motionbgs", kind: "video", label: "MotionBGs", icon: "sparkles", desc: "Des milliers de fonds animés en 4K : anime, jeux, villes la nuit, nature, cyberpunk… Sans compte ni clé." },
     { v: "moewalls", kind: "video", label: "MoeWalls", icon: "sparkles", desc: "Fonds animés anime et jeux vidéo, souvent en 4K. Sans compte ni clé." },
     { v: "desktophut", kind: "video", label: "DesktopHut", icon: "sparkles", desc: "Fonds animés de tous les genres : jeux, anime, nature, voitures, espace… Sans compte ni clé." },
     { v: "wallpaperwaifu", kind: "video", label: "Wallpaper Waifu", icon: "sparkles", desc: "Fonds animés anime, fantasy et jeux. Sans compte ni clé." },
+    { v: "livewallpapers4free", kind: "video", label: "LiveWallpapers4Free", icon: "sparkles", desc: "Plus de 4 000 fonds animés jusqu'en 4K : anime, jeux, nature, films… Sans compte ni clé." },
+    { v: "uhdpaper", kind: "image", label: "UHDPaper", icon: "image", desc: "Fonds 4K et versions téléphone : anime, jeux, science-fiction, paysages. Animés par Hikari." },
+    { v: "wallpaperscraft", kind: "image", label: "WallpapersCraft", icon: "image", desc: "Des centaines de milliers de fonds de tous les genres, recadrés à la taille de ton écran. Animés par Hikari." },
+    { v: "wallpapercave", kind: "image", label: "WallpaperCave", icon: "image", desc: "Des albums entiers par thème : cherche un mot, Hikari ouvre les meilleurs albums. Animés par Hikari." },
+    { v: "desktopnexus", kind: "image", label: "Desktop Nexus", icon: "image", desc: "Une très grande communauté de fonds d'écran, dans toutes les catégories. Animés par Hikari." },
+    { v: "wallpaperscom", kind: "image", label: "Wallpapers.com", icon: "image", desc: "Un immense catalogue de fonds par thème, pour ordinateur et téléphone. Animés par Hikari." },
     { v: "pexels", kind: "video", label: "Pexels", icon: "film", desc: "Vidéos HD et 4K libres de droits : nature, villes, néons, espace, abstrait." },
     { v: "pixabay", kind: "video", label: "Pixabay", icon: "film", desc: "Encore des milliers de vidéos libres de droits, idéales en boucle." },
     { v: "catalog", kind: "both", label: "Mon catalogue", icon: "link", desc: "Tes propres liens et les catalogues partagés que tu as ajoutés dans les réglages." },
   ];
   // Partner sites that allowed Hikari to show their wallpapers, on the condition that each one is credited below it.
-  const CREDIT = { motionbgs: "MotionBGs", moewalls: "MoeWalls", desktophut: "DesktopHut", wallpaperwaifu: "Wallpaper Waifu" };
+  const CREDIT = {
+    motionbgs: "MotionBGs", moewalls: "MoeWalls", desktophut: "DesktopHut", wallpaperwaifu: "Wallpaper Waifu", livewallpapers4free: "LiveWallpapers4Free",
+    uhdpaper: "UHDPaper", wallpaperscraft: "WallpapersCraft", wallpapercave: "WallpaperCave", desktopnexus: "Desktop Nexus", wallpaperscom: "Wallpapers.com",
+  };
   const creditOf = (it) => CREDIT[it.source] ? "Vient de " + CREDIT[it.source] : "";
   const TAGS = {
     motionbgs: ["anime", "games", "nature", "rain", "cyberpunk", "japan", "city", "night", "dark", "car", "space", "samurai", "sunset", "lofi"],
@@ -445,6 +454,12 @@
     allimage: ["landscape", "city", "space", "nature", "minimalist", "anime", "mountains", "night", "abstract", "forest", "ocean", "neon"],
     moewalls: ["anime", "genshin", "honkai", "naruto", "one piece", "demon slayer", "rain", "night", "sunset", "cyberpunk"],
     desktophut: ["anime", "nature", "space", "car", "cyberpunk", "rain", "ocean", "fantasy", "dark", "city"],
+    livewallpapers4free: ["anime", "nature", "games", "cat", "space", "rain", "car", "fantasy", "city", "ocean"],
+    uhdpaper: ["anime", "cyberpunk", "landscape", "space", "games", "car", "fantasy", "minimalist", "night", "nature"],
+    wallpaperscraft: ["nature", "city", "space", "anime", "minimalism", "night", "mountains", "abstract", "ocean", "art"],
+    wallpapercave: ["aesthetic", "nature", "anime", "space", "city", "dark", "cute", "ocean", "neon", "forest"],
+    desktopnexus: ["nature", "landscape", "space", "fantasy", "abstract", "city", "animals", "water", "winter", "flowers"],
+    wallpaperscom: ["nature", "anime", "aesthetic", "space", "dark", "city", "cars", "cute", "ocean", "gaming"],
     wallpaperwaifu: ["anime", "fantasy", "games", "landscape", "rain", "night", "sakura", "neon", "girl", "dragon"],
     wallgeneral: ["nature", "mountains", "city", "night", "space", "ocean", "forest", "minimalist", "abstract", "sunset", "aurora", "rain", "architecture", "cars", "landscape"],
     wallhaven: ["sakura", "night city", "scenery", "rain", "lofi", "sunset", "stars", "cyberpunk", "ocean", "train", "school", "forest", "snow", "space", "Studio Ghibli", "Your Name", "Demon Slayer", "Genshin Impact"],
@@ -472,8 +487,8 @@
       d.query = ""; resetDiscover(); render();
     }));
     tb.appendChild(kindBox);
-    const srcBox = h(`<div class="glass pill" style="padding:4px;height:44px;display:flex;align-items:center"></div>`);
-    srcBox.appendChild(seg(SOURCES.filter((s) => s.kind === d.kind || s.kind === "both"), d.source, (v) => { d.source = v; d.query = ""; resetDiscover(); render(); }));
+    const srcBox = h(`<select class="input src-pick glass" title="Site">${SOURCES.filter((s) => s.kind === d.kind || s.kind === "both").map((s) => `<option value="${s.v}" ${s.v === d.source ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>`);
+    srcBox.addEventListener("change", () => { d.source = srcBox.value; d.query = ""; resetDiscover(); render(); });
     tb.appendChild(srcBox);
     const search = h(`<label class="search glass">${icon("search")}<input placeholder="${d.source === "wallhaven" ? "Rechercher : personnage, anime, ambiance…" : d.kind === "image" ? "Rechercher : montagne, ville, espace…" : "Rechercher des vidéos…"}" value="${esc(d.query)}"></label>`);
     const inp = $("input", search);
@@ -487,7 +502,7 @@
       o.appendChild(seg([{ v: "landscape", label: "Paysage" }, { v: "portrait", label: "Portrait" }], d.orientation, (v) => { d.orientation = v; resetDiscover(); renderResults(); }));
       tb.appendChild(o);
     }
-    if (d.source === "wallhaven" || d.source === "wallgeneral" || d.source === "allimage") {
+    if (d.source === "wallhaven" || d.source === "wallgeneral") {
       const o = h(`<div class="glass pill" style="padding:4px;height:44px;display:flex;align-items:center"></div>`);
       o.appendChild(seg([{ v: "top", label: "Top" }, { v: "latest", label: "Récents" }, { v: "views", label: "Populaires" }, { v: "random", label: "Aléatoire" }], d.sort, (v) => { d.sort = v; resetDiscover(); renderResults(); }));
       tb.appendChild(o);
@@ -513,7 +528,7 @@
     if (TAGS[d.source].length) el.appendChild(chips);
 
     el.appendChild(h(`<div id="results"></div>`));
-    el.appendChild(h(`<div class="note">${d.source === "wallhaven" || d.source === "wallgeneral" || d.source === "allimage" ? "Images : wallhaven.cc (filtre tout public actif)" : d.source === "allvideo" ? "Fonds animés de MotionBGs, MoeWalls, DesktopHut et Wallpaper Waifu, avec leur accord. Chaque fond indique d'où il vient." : CREDIT[d.source] ? `Fonds animés fournis par ${CREDIT[d.source]}, avec leur accord` : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
+    el.appendChild(h(`<div class="note">${d.source === "wallhaven" || d.source === "wallgeneral" ? "Images : wallhaven.cc (filtre tout public actif)" : d.source === "allvideo" || d.source === "allimage" ? "Les sites partenaires ont donné leur accord. Chaque fond indique d'où il vient." : CREDIT[d.source] ? `${d.kind === "image" ? "Fonds d'écran" : "Fonds animés"} fournis par ${CREDIT[d.source]}, avec leur accord` : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
     if (d.items.length) renderResults(true); else renderResults();
   };
 

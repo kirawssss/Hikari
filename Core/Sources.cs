@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 namespace Hikari.Core;
 
 /// <summary>Online wallpaper sources. All network calls happen here so API keys never reach the UI page.</summary>
-public sealed class Sources
+public sealed partial class Sources
 {
     private static readonly HttpClient Http = Create();
     private static HttpClient Create()
@@ -30,7 +30,13 @@ public sealed class Sources
             return source switch
             {
                 "allvideo" => await AllVideos(query, page, orientation, ct),
-                "allimage" => await Wallhaven(query, page, orientation, sort, "110", ct),
+                "allimage" => await AllImages(query, page, orientation, sort, ct),
+                "livewallpapers4free" => await LiveWallpapers4Free(query, page, orientation, ct),
+                "wallpaperscom" => await WallpapersCom(query, page, orientation, ct),
+                "uhdpaper" => await UhdPaper(query, page, orientation, ct),
+                "wallpaperscraft" => await WallpapersCraft(query, page, orientation, ct),
+                "wallpapercave" => await WallpaperCave(query, page, orientation, ct),
+                "desktopnexus" => await DesktopNexus(query, page, orientation, ct),
                 "wallhaven" => await Wallhaven(query, page, orientation, sort, "010", ct),
                 "wallgeneral" => await Wallhaven(query, page, orientation, sort, "100", ct),
                 "motionbgs" => await MotionBgs(query, page, orientation, ct),
@@ -70,15 +76,20 @@ public sealed class Sources
             Safe("moewalls", () => WpWalls("moewalls", q, page, orientation, ct)),
             Safe("desktophut", () => DesktopHut(q, page, orientation, ct)),
             Safe("wallpaperwaifu", () => WpWalls("wallpaperwaifu", q, page, orientation, ct)),
+            Safe("livewallpapers4free", () => LiveWallpapers4Free(q, page, orientation, ct)),
         };
         if (!string.IsNullOrWhiteSpace(s.PexelsKey)) jobs.Add(Safe("pexels", () => Pexels(q, page, orientation, ct)));
         if (!string.IsNullOrWhiteSpace(s.PixabayKey)) jobs.Add(Safe("pixabay", () => Pixabay(q, page, orientation, ct)));
-        var parts = await Task.WhenAll(jobs);
+        return Mix(await Task.WhenAll(jobs), "Connexion impossible aux sites de fonds animés.");
+    }
 
+    /// <summary>Several results mixed one by one, so every site shows up near the top.</summary>
+    private static SearchResult Mix(SearchResult[] parts, string error)
+    {
         var res = new SearchResult { HasMore = parts.Any(p => p.HasMore) };
         for (int i = 0; parts.Any(p => i < p.Items.Count); i++)
             foreach (var p in parts) if (i < p.Items.Count) res.Items.Add(p.Items[i]);
-        if (res.Items.Count == 0 && parts.All(p => p.Error != null)) res.Error = "Connexion impossible aux sites de fonds animés.";
+        if (res.Items.Count == 0 && parts.All(p => p.Error != null)) res.Error = error;
         return res;
     }
 
@@ -279,6 +290,7 @@ public sealed class Sources
     /// <summary>For sources whose file link is only on the wallpaper's own page: one request, at download time.</summary>
     public static async Task<(string Url, string? Referer)> ResolveDownloadAsync(RemoteItem r, string url, CancellationToken ct)
     {
+        if (await ResolvePartnerAsync(r, url, ct) is { } partner) return partner;
         if (r.Source == "desktophut" && !url.Contains("/files/"))
         {
             var page = await GetPage(url, ct) ?? throw new InvalidOperationException("Ce fond n'existe plus sur DesktopHut");

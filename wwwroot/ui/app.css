@@ -463,3 +463,7 @@ body.ui-frozen *, body.ui-frozen *::before, body.ui-frozen *::after { animation-
 .tour-bub p { margin: 0 0 14px; color: var(--ink-2); line-height: 1.5; }
 .tour-n { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tour-acts { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Discover: which site, as a menu (there are too many for a row of buttons) */
+.src-pick { color-scheme: dark; height: 44px; min-width: 170px; max-width: 220px; border-radius: 16px; cursor: pointer; }
+
