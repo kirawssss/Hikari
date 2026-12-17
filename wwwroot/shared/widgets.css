@@ -3,6 +3,8 @@
 #wlayer.paused * { animation-play-state: paused !important; }
 .w { position: absolute; width: max-content; transform: translate(calc(var(--ax) * -100%), calc(var(--ay) * -100%)) rotate(var(--rot, 0deg)); transform-origin: calc(var(--ax) * 100%) calc(var(--ay) * 100%); }
 .w.hidden, .w.w-hide { display: none; }
+/* on the desktop, clickable widgets must be found by elementFromPoint (see deskPointer in renderer.js) */
+body.desk #wlayer .w.inter { pointer-events: auto; }
 /* a group of widgets: one container carrying the group's motion (see Engine.regroup) */
 .wgroup, .wgpar, .wganim, .wgbeat { position: absolute; inset: 0; pointer-events: none; }
 .wganim { font-size: calc(var(--u) * 16px); }

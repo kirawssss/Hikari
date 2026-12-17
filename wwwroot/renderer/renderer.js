@@ -6,6 +6,9 @@
   const host = window.chrome && window.chrome.webview && !PREVIEW && !STUDIO ? window.chrome.webview : null;
   if (PREVIEW) document.body.classList.add("preview");
   if (STUDIO) document.body.classList.add("studio");
+  // On the desktop the page gets no real mouse input (it sits behind the icons): clicks come from Hikari's mouse hook
+  // and are matched with elementFromPoint, which only sees elements that take pointer events.
+  if (!PREVIEW && !STUDIO) document.body.classList.add("desk");
 
   const DEFAULTS = {
     fit: "auto", posX: 50, posY: 50, speed: 1, volume: 0,
