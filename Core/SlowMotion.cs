@@ -183,10 +183,11 @@ public sealed class SlowMotion
 
         // ffmpeg's picture work uses one processor core: the video is cut into pieces worked on side by side
         // (half the cores, 6 at most), then joined. Each piece reads a few pictures past its end so the join is seamless.
-        // Each piece needs a lot of memory (about 1.4 GB for a 2560×1440 picture): together they never take more than
-        // a quarter of the memory that is free when the work starts.
-        int pieces = Math.Clamp(Environment.ProcessorCount / 2, 1, 6);
-        double perPiece = Math.Max(250e6, workPixels * 400);
+        // Each piece needs a lot of memory (measured: 1.4 GB for a 4096×2730 video worked at 1622×1080): together they
+        // never take more than a quarter of the memory that is free when the work starts. At most 4 pieces, a third of
+        // the cores, so the PC keeps room to breathe.
+        int pieces = Math.Clamp(Environment.ProcessorCount / 3, 1, 4);
+        double perPiece = Math.Max(300e6, workPixels * 500 + (double)srcW * srcH * 45);
         int byMemory = (int)Math.Floor(FreeMemory() * 0.25 / perPiece);
         pieces = Math.Max(1, Math.Min(Math.Min(pieces, byMemory), (int)Math.Floor(duration)));
         Paths.Log($"Slow motion: {srcW}x{srcH}, ×{job.Speed}, {pieces} piece(s), ~{perPiece / 1e9:0.0} GB each, {FreeMemory() / 1e9:0.0} GB free");
