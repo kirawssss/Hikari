@@ -109,49 +109,56 @@ internal sealed class DesktopOcclusion : IDisposable
         if (fg != IntPtr.Zero && ShellOverlays.Contains(Native.ClassName(fg))) return result; // start menu, task view, search…
 
         var screens = System.Windows.Forms.Screen.AllScreens;
-        bool seeThroughTaskbar = TaskbarIsTranslucent();
-        var windows = new List<Native.RECT>();
+        var windows = new List<(Native.RECT r, bool fullOnly)>();
         Native.EnumWindows((h, _) =>
         {
-            if (h != except && Opaque(h) && DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out Native.RECT r, Marshal.SizeOf<Native.RECT>()) == 0)
-                windows.Add(r);
+            if (h == except) return true;
+            var kind = Opacity(h);
+            if (kind == Cover.No) return true;
+            // a window drawn with per-pixel alpha (Electron, Chrome, Discord…) is trusted when maximized; otherwise
+            // only when it is the app in use and fills a whole monitor (fullscreen). Transparent overlays are neither.
+            if (kind == Cover.Layered && !Native.IsZoomed(h) && h != fg) return true;
+            if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out Native.RECT r, Marshal.SizeOf<Native.RECT>()) == 0)
+                windows.Add((r, kind == Cover.Layered && !Native.IsZoomed(h)));
             return true;
         }, IntPtr.Zero);
 
         foreach (var s in screens)
         {
             var b = s.Bounds; var w = s.WorkingArea;
-            bool hasStrip = w != b;
-            foreach (var r in windows)
+            foreach (var (r, fullOnly) in windows)
             {
                 bool full = r.Left <= b.Left && r.Top <= b.Top && r.Right >= b.Right && r.Bottom >= b.Bottom;
                 bool work = r.Left <= w.Left && r.Top <= w.Top && r.Right >= w.Right && r.Bottom >= w.Bottom;
-                if (full || (work && (!hasStrip || !seeThroughTaskbar))) { result.Add(s.DeviceName); break; }
+                // the taskbar strip may show a blurred bit of the wallpaper: a covered work area is enough anyway,
+                // the app in front is what matters (CapCut, a game…) and it should get the resources
+                if (full || (work && !fullOnly)) { result.Add(s.DeviceName); break; }
             }
         }
         return result;
     }
 
-    /// <summary>A visible, on-screen, fully opaque top-level window that belongs to another app.</summary>
-    private bool Opaque(IntPtr h)
+    private enum Cover { No, Opaque, Layered }
+
+    /// <summary>Whether a top-level window of another app can hide what is behind it.</summary>
+    private Cover Opacity(IntPtr h)
     {
-        if (!Native.IsWindowVisible(h) || IsIconic(h)) return false;
-        if (DwmGetWindowAttribute(h, DWMWA_CLOAKED, out int cloaked, 4) == 0 && cloaked != 0) return false; // other virtual desktop, suspended UWP…
+        if (!Native.IsWindowVisible(h) || IsIconic(h)) return Cover.No;
+        if (DwmGetWindowAttribute(h, DWMWA_CLOAKED, out int cloaked, 4) == 0 && cloaked != 0) return Cover.No; // other virtual desktop, suspended UWP…
         Native.GetWindowThreadProcessId(h, out var pid);
-        if (pid == _ownPid) return false;
-        if (Ignore.Contains(Native.ClassName(h))) return false;
+        if (pid == _ownPid) return Cover.No;
+        if (Ignore.Contains(Native.ClassName(h))) return Cover.No;
         long ex = Native.GetWindowLong(h, GWL_EXSTYLE);
-        if ((ex & WS_EX_TRANSPARENT) != 0 || (ex & WS_EX_TOOLWINDOW) != 0) return false;
+        if ((ex & WS_EX_TRANSPARENT) != 0 || (ex & WS_EX_TOOLWINDOW) != 0) return Cover.No;
+        // acrylic / transient backdrops show what is behind them
+        if (DwmGetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, out int backdrop, 4) == 0 && backdrop == 3) return Cover.No;
         if ((ex & WS_EX_LAYERED) != 0)
         {
-            // layered windows can be see-through: only trust a plain alpha of 255 without a color key
-            if (!GetLayeredWindowAttributes(h, out _, out byte alpha, out uint flags)) return false;
-            if ((flags & 1) != 0 || ((flags & 2) != 0 && alpha < 255)) return false;
-            if (flags == 0) return false;
+            if (GetLayeredWindowAttributes(h, out _, out byte alpha, out uint flags) && flags != 0)
+                return (flags & 1) != 0 || ((flags & 2) != 0 && alpha < 255) ? Cover.No : Cover.Opaque; // color key or global transparency
+            return Cover.Layered; // per-pixel alpha: opaque for normal apps, see-through for overlays
         }
-        // acrylic / transient backdrops show what is behind them
-        if (DwmGetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, out int backdrop, 4) == 0 && backdrop == 3) return false;
-        return true;
+        return Cover.Opaque;
     }
 
     private static bool _translucent;
