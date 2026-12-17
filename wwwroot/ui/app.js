@@ -518,11 +518,37 @@
     "Fighting !", "La meilleure des barres ♡", "Presque !", "Trop forte !", "Vas-y vas-y !", "Fière de toi ♡"];
   const CHEER_FACES = ["(˶˃ ᵕ ˂˶)", "(๑˃ᴗ˂)ﻭ", "٩(ˊᗜˋ*)و", "(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧", "(｡•̀ᴗ-)✧", "(*˘︶˘*).｡.:*♡", "ᕙ( •̀ ᗜ •́ )ᕗ", "(⸝⸝> ᴗ •⸝⸝)", "( ˶ˆᗜˆ˵ )", "(っ˘ω˘ς )", "ʕ•ᴥ•ʔ♡", "(≧◡≦) ♡"];
   const cheerBtn = () => `<button class="cheer" type="button" data-cheer title="Ça ne change rien à la barre, mais ça lui fait plaisir">♡ Encourager la barre</button>`;
-  let combo = 0, comboAt = 0;
+  let combo = 0, comboAt = 0, cheerAudio = null;
+  // a tiny cute "pop-bling", made on the spot (no sound file): two soft bell notes going up, a little higher with
+  // every step of the combo, and a sparkle on top at 5 and 10
+  function cheerSound() {
+    try {
+      const ac = cheerAudio ||= new (window.AudioContext || window.webkitAudioContext)();
+      if (ac.state === "suspended") ac.resume();
+      const t0 = ac.currentTime, step = Math.min(combo - 1, 12);
+      const out = ac.createGain(); out.gain.value = 0.16; out.connect(ac.destination);
+      const note = (freq, at, len, type = "sine", vol = 1) => {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.type = type; o.frequency.setValueAtTime(freq, t0 + at);
+        o.frequency.exponentialRampToValueAtTime(freq * 1.02, t0 + at + len);
+        g.gain.setValueAtTime(0.0001, t0 + at);
+        g.gain.exponentialRampToValueAtTime(vol, t0 + at + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + len);
+        o.connect(g); g.connect(out); o.start(t0 + at); o.stop(t0 + at + len + 0.02);
+      };
+      const base = 880 * Math.pow(2, step / 12);               // one semitone higher per combo step
+      note(base, 0, 0.16, "triangle", 0.9);                      // "pop"
+      note(base * 1.5, 0.07, 0.22, "sine", 0.7);                 // "bling" a fifth above
+      note(base * 3, 0.07, 0.12, "sine", 0.15);                  // a little shine
+      if (combo === 5 || combo === 10 || (combo > 10 && combo % 5 === 0))
+        [0, 0.06, 0.12, 0.18].forEach((d, i) => note(base * 2 * Math.pow(2, i * 4 / 12), 0.2 + d, 0.18, "sine", 0.5));
+    } catch { }
+  }
   function cheer(from) {
     const now = performance.now();
     combo = now - comboAt < 2200 ? combo + 1 : 1;
     comboAt = now;
+    cheerSound();
     let layer = $("#cheers");
     if (!layer) { layer = h(`<div id="cheers" aria-hidden="true"></div>`); document.body.appendChild(layer); }
     const r = from.getBoundingClientRect(), W = innerWidth, H = innerHeight;
