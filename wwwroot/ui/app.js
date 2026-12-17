@@ -1300,7 +1300,7 @@
     const mon = st.monitors.find((m) => m.id === studio.monitor) || { w: 1920, h: 1080 };
     if (!studio.itemId || !libById(studio.itemId)) studio.itemId = mon.itemId || (st.library[0] || {}).id;
     const it = libById(studio.itemId);
-    const head = h(`<div class="hero wd-hero"><div><h1>Widgets</h1><p>Horloges, musique, paroles, PC, météo… Chaque fond a sa propre mise en page, et tes presets se posent sur n'importe quel fond.</p></div><div class="wd-tools"></div></div>`);
+    const head = h(`<div class="wd-head"><h1>Widgets</h1><div class="wd-tools"></div></div>`);
     const tools = $(".wd-tools", head);
     tools.appendChild(seg(st.monitors.map((m) => ({ v: m.id, label: m.name + (m.h > m.w ? " ↕" : ""), icon: "monitor" })), studio.monitor, (v) => {
       studio.monitor = v; const m = st.monitors.find((x) => x.id === v); if (m && m.itemId) studio.itemId = m.itemId; render();

@@ -50,7 +50,13 @@ body.ed-nopanels #ed-left { transform: translateX(-120%); opacity: 0; }
 body.ed-nopanels #ed-right { transform: translateX(120%); opacity: 0; }
 body.ed-clean #ed-left, body.ed-clean #ed-right { opacity: .08; }
 body.ed-clean #ed-left:hover, body.ed-clean #ed-right:hover { opacity: 1; }
-body.ed-studio #ed-bar { left: calc(50% + (296px - 328px) / 2); }
+/* studio: slimmer panels, the inspector only shows up for a selected widget, the preview takes the rest */
+body.ed-studio #ed-left, body.ed-studio #ed-right { top: 12px; bottom: 64px; }
+body.ed-studio #ed-left { left: 12px; width: 264px; }
+body.ed-studio #ed-left .ec-tabs button { font-size: 12px; gap: 4px; white-space: nowrap; }
+body.ed-studio #ed-right { right: 12px; width: 300px; }
+body.ed-studio.ed-nosel #ed-right { transform: translateX(120%); opacity: 0; pointer-events: none; }
+body.ed-studio #ed-bar { bottom: 10px; }
 
 /* bottom bar */
 .eb-title { display: flex; align-items: center; gap: 9px; padding-right: 6px; min-width: 0; }
@@ -64,6 +70,8 @@ body.ed-studio #ed-bar { left: calc(50% + (296px - 328px) / 2); }
 .eb-grp button.flip .wi { transform: scaleX(-1); }
 .eb-sp { flex: 1; }
 .eb-saved { display: inline-flex; align-items: center; gap: 6px; color: var(--ed-mu); font-size: 12px; padding: 0 10px; }
+#ed-bar > button.ghost { color: var(--ed-mu); }
+#ed-bar > button.ghost:hover { background: rgba(255, 255, 255, .1); color: var(--ed-tx); }
 #ed-bar > button.primary { background: linear-gradient(135deg, #a78bfa, #e879f9); color: #1a0b33; font-weight: 700; padding: 0 16px; box-shadow: 0 6px 20px -6px rgba(232, 121, 249, .7); }
 
 /* tabs */
@@ -139,7 +147,13 @@ select.ec-in option { background: #1c1230; }
 
 /* palette */
 .ec-chips.cats { margin-top: -2px; }
-.ec-types { display: flex; flex-direction: column; gap: 4px; }
+.ec-types { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ec-types .ec-sect { grid-column: 1 / -1; }
+.ec-types .ec-empty { grid-column: 1 / -1; }
+.ec-type.tile { position: relative; flex-direction: column; justify-content: center; gap: 6px; padding: 10px 6px 9px; text-align: center; background: var(--ed-in); border-color: var(--ed-bd); }
+.ec-type.tile:hover { transform: translateY(-1px); }
+.ec-type.tile b { font-size: 12px; font-weight: 600; line-height: 1.2; }
+.ec-type.tile em { position: absolute; top: 5px; right: 5px; padding: 1px 6px; }
 .ec-type { display: flex; align-items: center; gap: 10px; padding: 7px; border-radius: 12px; border: 1px solid transparent; background: none; text-align: left; transition: background .2s, border-color .2s, transform .2s; }
 .ec-type:hover { background: rgba(255, 255, 255, .08); border-color: var(--ed-bd); transform: translateX(2px); }
 .ec-type .tx { flex: 1; min-width: 0; } .ec-type b { display: block; font-weight: 600; } .ec-type small { display: block; color: var(--ed-mu); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

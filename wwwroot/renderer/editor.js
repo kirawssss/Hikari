@@ -55,7 +55,7 @@
     if (E.saveTimer) { flushSave(); }
     window.removeEventListener("keydown", onKey, true);
     window.removeEventListener("resize", onResize);
-    document.body.classList.remove("editing", "ed-desk", "ed-studio", "ed-test", "ed-clean");
+    document.body.classList.remove("editing", "ed-desk", "ed-studio", "ed-test", "ed-clean", "ed-nosel", "ed-nopanels");
     if (root) root.remove();
     root = null; E = null;
     R && R.fit(null);
@@ -76,11 +76,13 @@
   function onResize() {
     if (!E) return;
     if (E.mode === "studio") {
-      const L = E.panels ? 312 : 16, Rr = E.panels ? 344 : 16, B = 76, T0 = 16;
+      const insp = E.panels && E.sel.length > 0;
+      const L = E.panels ? 288 : 12, Rr = insp ? 324 : 12, B = 64, T0 = 12;
       const aw = Math.max(200, innerWidth - L - Rr), ah = Math.max(150, innerHeight - B - T0);
       const s = Math.min(aw / E.screen.w, ah / E.screen.h);
       const w = Math.round(E.screen.w * s), hh = Math.round(E.screen.h * s);
       R.fit({ left: L + (aw - w) / 2, top: T0 + (ah - hh) / 2, width: w, height: hh });
+      const bar = $("#ed-bar"); if (bar) bar.style.left = L + aw / 2 + "px";
     } else R.fit(null);
     placeOverlay();
     drawBoxes();
@@ -590,16 +592,15 @@
   function renderBar() {
     const bar = $("#ed-bar");
     bar.innerHTML = `
-      <div class="eb-title">${ico("sparkles")}<div><b>Widgets</b><small>${esc(E.title)}</small></div></div>
       <div class="eb-grp"><button data-b="undo" title="Annuler (Ctrl+Z)">${ico("reset")}</button><button data-b="redo" title="Rétablir (Ctrl+Y)" class="flip">${ico("reset")}</button></div>
       <div class="eb-grp">
         <button data-b="snap" class="lbl ${E.snap ? "on" : ""}" title="Aimanter aux bords, au centre et aux autres widgets (Alt pour ignorer)">${ico("flag")}<span>Aimants</span></button>
         <button data-b="test" class="lbl ${E.test ? "on" : ""}" title="Essayer les boutons des widgets">${ico("play")}<span>Tester</span></button>
         <button data-b="clean" class="lbl" title="Voir le résultat sans les cadres">${ico("sparkles")}<span>Aperçu</span></button>
-        ${E.mode === "desk" ? `<button data-b="panels" class="lbl ${E.panels ? "on" : ""}" title="Afficher / masquer les panneaux">${ico("open")}<span>Panneaux</span></button>` : ""}
+        <button data-b="panels" class="lbl ${E.panels ? "on" : ""}" title="Afficher / masquer les panneaux">${ico("open")}<span>Panneaux</span></button>
       </div>
-      <div class="eb-sp"></div>
-      ${E.mode === "desk" ? `<button data-b="done" class="primary">${ico("check")}<span>Terminé</span></button>` : `<span class="eb-saved">${ico("check")} Enregistré automatiquement</span>`}`;
+      <button data-b="help" class="ghost" title="Raccourcis">?</button>
+      ${E.mode === "desk" ? `<button data-b="done" class="primary">${ico("check")}<span>Terminé</span></button>` : `<span class="eb-saved" title="Enregistré automatiquement">${ico("check")}</span>`}`;
     bar.onclick = (e) => {
       const b = e.target.closest("[data-b]")?.dataset.b; if (!b) return;
       if (b === "undo") undo();
@@ -608,6 +609,7 @@
       if (b === "test") { E.test = !E.test; document.body.classList.toggle("ed-test", E.test); renderBar(); drawBoxes(); toast(E.test ? "Clique sur les boutons des widgets pour les essayer" : "Retour à l'édition", E.test ? "play" : "edit"); }
       if (b === "clean") { const on = document.body.classList.toggle("ed-clean"); e.target.closest("button").classList.toggle("on", on); }
       if (b === "panels") { E.panels = !E.panels; document.body.classList.toggle("ed-nopanels", !E.panels); renderBar(); onResize(); }
+      if (b === "help") toast("Glisser : déplacer · Coins : agrandir · Rond du haut : tourner · Ctrl+Z annuler · Ctrl+D dupliquer · Suppr effacer · Maj+clic : plusieurs · Alt : sans aimant", "sparkles");
       if (b === "done") { flushSave(); R.done(); }
     };
     renderBarState();
@@ -655,7 +657,7 @@
         if (!types.length) continue;
         listEl.appendChild(h(`<div class="ec-sect">${esc(catName)}</div>`));
         for (const t of types) {
-          const c = h(`<button class="ec-type" draggable="true"><span class="ic">${ico(t.icon)}</span><span class="tx"><b>${esc(t.name)}</b><small>${esc(t.desc || "")}</small></span>${t.variants.length > 1 ? `<em>${t.variants.length} styles</em>` : ""}</button>`);
+          const c = h(`<button class="ec-type tile" draggable="true" title="${esc(t.desc || t.name)}"><span class="ic">${ico(t.icon)}</span><b>${esc(t.name)}</b>${t.variants.length > 1 ? `<em>${t.variants.length}</em>` : ""}</button>`);
           c.onclick = () => addWidget(t.type);
           c.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/hw-type", t.type); e.dataTransfer.effectAllowed = "copy"; });
           listEl.appendChild(c);
@@ -779,8 +781,13 @@
     const keepScroll = $(".ec-scroll", P)?.scrollTop || 0, sameSel = E.lastInspect === E.sel.join() + E.tab;
     P.innerHTML = "";
     const sel = selW();
-    if (!sel.length) {
-      P.appendChild(h(`<div class="ec-empty big">${ico("sparkles")}<b>Sélectionne un widget</b><span>Clique sur un widget pour le régler, glisse-le pour le déplacer, tire les coins pour l'agrandir et le rond du haut pour le tourner.</span><div class="ec-keys"><span><kbd>Ctrl</kbd> <kbd>Z</kbd> annuler</span><span><kbd>Ctrl</kbd> <kbd>D</kbd> dupliquer</span><span><kbd>Suppr</kbd> effacer</span><span><kbd>Maj</kbd> + clic : plusieurs</span><span><kbd>Alt</kbd> sans aimant</span><span>Flèches : déplacer</span></div></div>`));
+    const none = !sel.length;
+    if (document.body.classList.contains("ed-nosel") !== none) {
+      document.body.classList.toggle("ed-nosel", none);
+      if (E.mode === "studio") onResize();
+    }
+    if (none) {
+      P.appendChild(h(`<div class="ec-empty big">${ico("sparkles")}<b>Clique sur un widget pour le régler</b></div>`));
       E.lastInspect = "";
       return;
     }
