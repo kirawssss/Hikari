@@ -19,7 +19,7 @@ public sealed class App : Application
     private EventWaitHandle? _showSignal;
     private WallpaperManager? _mgr;
     private Forms.NotifyIcon? _tray;
-    private Forms.ToolStripMenuItem? _pauseItem;
+    private Forms.ToolStripMenuItem? _pauseItem, _updateItem;
     private MainWindow? _window;
 
     [STAThread]
@@ -117,8 +117,16 @@ public sealed class App : Application
         menu.Items.Add(_pauseItem);
         menu.Items.Add(Lang.T("Fond suivant", "Next wallpaper"), null, (_, _) => _mgr!.Next());
         menu.Items.Add(Lang.T("Éditer les widgets sur cet écran", "Edit widgets on this screen"), null, (_, _) => _ = _mgr!.BeginDesktopEditAsync(null));
+        // works even when the window cannot show anything
+        _updateItem = new Forms.ToolStripMenuItem("", null, async (_, _) =>
+        {
+            try { await _mgr!.Updater.InstallAsync(); }
+            catch (Exception ex) { _tray?.ShowBalloonTip(6000, "Hikari", ex.Message, Forms.ToolTipIcon.Error); }
+        }) { Visible = false, Font = new System.Drawing.Font(menu.Font, System.Drawing.FontStyle.Bold) };
         menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add(_updateItem);
         menu.Items.Add(Lang.T("Quitter", "Quit"), null, (_, _) => Quit());
+        menu.Opening += (_, _) => UpdateTray();
         _tray.ContextMenuStrip = menu;
         _tray.MouseClick += (_, ev) => { if (ev.Button == Forms.MouseButtons.Left) ShowWindow(); };
         _tray.BalloonTipClicked += (_, _) => ShowWindow();
@@ -129,6 +137,7 @@ public sealed class App : Application
     /// <summary>Tells the user once per version, with a tray notification, that an update is ready to install.</summary>
     private void OnUpdateChanged()
     {
+        UpdateTray();
         var u = _mgr?.Updater.Available;
         if (u == null || _tray == null || u.Version == _notifiedVersion) return;
         _notifiedVersion = u.Version;
@@ -140,6 +149,16 @@ public sealed class App : Application
     {
         if (_pauseItem != null && _mgr != null)
             _pauseItem.Text = _mgr.ManualPause ? Lang.T("Reprendre", "Resume") : Lang.T("Mettre en pause", "Pause");
+        if (_updateItem != null && _mgr != null)
+        {
+            var u = _mgr.Updater;
+            _updateItem.Visible = u.Available != null;
+            bool busy = u.Status is "downloading" or "installing";
+            _updateItem.Enabled = !busy;
+            _updateItem.Text = u.Available == null ? "" : busy
+                ? Lang.T($"Mise à jour {u.Available.Version} en cours…", $"Updating to {u.Available.Version}…")
+                : Lang.T($"Installer la mise à jour {u.Available.Version}", $"Install update {u.Available.Version}");
+        }
     }
 
     private void ShowWindow()

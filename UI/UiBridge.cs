@@ -336,6 +336,10 @@ internal sealed class UiBridge : IDisposable
                 return new { query = Taste.Shared.MoreLike(thing) };
             }
 
+            case "uiError":
+                Paths.Log($"UI error ({Str(a, "where")}): {Str(a, "message")}");
+                return null;
+
             case "undo":
                 return _mgr.Undo();
 

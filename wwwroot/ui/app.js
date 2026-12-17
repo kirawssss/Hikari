@@ -349,8 +349,25 @@
     const el = $("#page");
     el.innerHTML = "";
     if (animate) { el.classList.remove("page-enter"); void el.offsetWidth; el.classList.add("page-enter"); el.scrollTop = 0; }
-    PAGES[st.page](el);
+    // a page that breaks must never take the window down with it: the menu, the other pages and the update stay usable
+    try { PAGES[st.page](el); }
+    catch (e) {
+      reportError("page " + st.page, e);
+      el.innerHTML = "";
+      const box = h(`<div class="empty glass"><div><div class="big">${icon("x")}</div><h3>Cette page n'a pas pu s'afficher</h3><p>Le reste de Hikari fonctionne. Essaie une autre page, ou recharge la fenêtre.</p><div class="row"><button class="btn primary" data-r>${icon("refresh")}<span>Recharger</span></button>${st.page !== "discover" ? `<button class="btn" data-d>${icon("compass")}<span>Aller à Découvrir</span></button>` : ""}</div></div></div>`);
+      $("[data-r]", box).onclick = () => location.reload();
+      $("[data-d]", box)?.addEventListener("click", () => go("discover"));
+      el.appendChild(box);
+    }
   }
+  // errors of the window go to Hikari's log, so a bug can be found from a user's report
+  let reported = 0;
+  function reportError(where, e) {
+    if (++reported > 20) return; // an error repeating on every frame must not fill the log
+    try { console.error(where, e); call("uiError", { where, message: String((e && e.stack) || e).slice(0, 2000) }).catch(() => {}); } catch { }
+  }
+  addEventListener("error", (e) => reportError("window", e.error || e.message));
+  addEventListener("unhandledrejection", (e) => reportError("promise", e.reason));
 
   // ======================================================================
   // cards (shared by discover & library)
@@ -2029,15 +2046,17 @@
       if (ju === "ok") { setTimeout(() => toast(`Hikari est à jour : version ${s.version}`, "ok", "sparkles"), 900); call("updSeen"); }
       else if (ju === "failed") { setTimeout(() => toast("La mise à jour n'a pas pu être installée. Tes fichiers n'ont pas changé.", "err"), 900); call("updSeen"); }
     } catch (e) { console.error(e); }
-    document.body.classList.toggle("reduced", !!st.settings.reducedMotion);
-    applyUiBg();
-    renderNav();
-    renderTargetPicker();
-    renderNow();
-    go(st.library.some((i) => i.source !== "builtin") ? "library" : "discover");
+    // each step on its own: whatever fails, the window still shows its menu and the update notice
+    const step = (name, fn) => { try { fn(); } catch (e) { reportError("start " + name, e); } };
+    step("update", renderUpdate);
+    step("motion", () => document.body.classList.toggle("reduced", !!st.settings.reducedMotion));
+    step("background", applyUiBg);
+    step("nav", renderNav);
+    step("target", renderTargetPicker);
+    step("now", renderNow);
+    step("page", () => go(st.library.some((i) => i.source !== "builtin") ? "library" : "discover"));
     requestAnimationFrame(() => document.body.classList.remove("booting"));
     setTimeout(markNav, 50);
-    renderUpdate();
     // first launch: pick a few themes so "Pour toi" is right from its first page, then the short tour
     const tour = () => { if (!localStorage.getItem("hikari.tourDone")) setTimeout(startTour, 500); };
     if (personalize() && !st.tasteSignals && !localStorage.getItem("hikari.themesDone")) setTimeout(() => pickThemes(tour), 700);
