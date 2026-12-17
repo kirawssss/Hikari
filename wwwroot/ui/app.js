@@ -57,6 +57,7 @@
             { id: "\\\\.\\DISPLAY2", name: "Écran 2", x: 1920, y: -420, w: 1080, h: 1920, primary: false, itemId: "shader-sakura-night", paused: false },
           ],
           library: this.lib, playlists: [], paused: false, cacheBytes: 812345678, version: "1.0.0",
+          update: { current: "1.0.0", available: { version: "1.1.0", notes: "- Mises à jour automatiques\n- Widgets accrochés au fond d'écran\n- Paroles plus fluides", page: "", size: 7300000 }, status: "idle", progress: 0 },
         };
         case "search":
           if (a.source === "pexels") return { items: [], hasMore: false, error: "NEEDKEY:pexels" };
@@ -70,7 +71,7 @@
   // state
   // ======================================================================
   const st = {
-    settings: {}, monitors: [], library: [], playlists: [], paused: false, cacheBytes: 0, version: "",
+    settings: {}, monitors: [], library: [], playlists: [], paused: false, cacheBytes: 0, version: "", update: null, updHidden: "",
     target: "all", page: "discover",
     discover: { source: "wallhaven", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0 },
     libFilter: "all", libQuery: "",
@@ -1435,6 +1436,32 @@
     $("button", addRow).onclick = () => { const v = $("input", addRow).value.trim(); if (!/^https?:\/\//.test(v)) return; (S.catalogUrls ||= []).push(v); $("input", addRow).value = ""; drawList(); saveSettings(); };
     cat.append(list, addRow);
 
+    const upd = card("download", "Mises à jour");
+    const updLine = h(`<div class="row-line"><div class="lbl"><b></b><small></small></div></div>`);
+    const checkBtn = h(`<button class="btn">${icon("refresh")}<span>Rechercher</span></button>`);
+    updLine.appendChild(checkBtn);
+    const drawUpd = () => {
+      const u = st.update || {};
+      $("b", updLine).textContent = "Version installée : " + (st.version || "?");
+      $("small", updLine).textContent = u.status === "checking" ? "Recherche en cours…"
+        : u.available ? `La version ${u.available.version} est disponible.` : u.error ? u.error : "Tu as la dernière version.";
+      checkBtn.disabled = u.status === "checking" || u.status === "downloading" || u.status === "installing";
+    };
+    drawUpd();
+    upd.drawUpd = drawUpd;
+    checkBtn.onclick = async () => {
+      st.updHidden = "";
+      try {
+        const r = await call("updCheck");
+        if (r) st.update = r;
+        drawUpd(); renderUpdate();
+        if (r && !r.available && !r.error) toast("Tu as la dernière version de Hikari");
+        if (r && r.error) toast(r.error, "err");
+      } catch (e) { toast(e.message, "err"); }
+    };
+    upd.append(updLine,
+      line("Rechercher automatiquement", "Une fois par jour, Hikari regarde s'il existe une nouvelle version sur GitHub. Rien n'est installé sans ton accord.", toggle(S.autoUpdate !== false, (v) => { S.autoUpdate = v; saveSettings(); })));
+
     const about = card("sparkles", "À propos");
     about.append(h(`<div style="display:flex;gap:14px;align-items:center"><img src="../icon.png" width="54" height="54" style="border-radius:16px;box-shadow:0 10px 30px -10px rgba(139,92,246,.9)" alt=""><div><b style="font-size:16px">Hikari ${esc(st.version || "")}</b><br><small style="color:var(--ink-3)">Moteur de fonds d'écran animés. Vidéos, images animées, pages web, shaders GPU et réaction à la musique.</small></div></div>`));
 
@@ -1465,6 +1492,51 @@
     renderNow();
   });
 
+  // ---------- updates ----------
+  function renderUpdate() {
+    const box = $("#upd"); if (!box) return;
+    const u = st.update, a = u && u.available;
+    const busy = u && (u.status === "downloading" || u.status === "installing");
+    const show = a && (busy || st.updHidden !== a.version);
+    let el = $(".upd", box);
+    if (!show) { if (el) { el.classList.add("out"); setTimeout(() => el.remove(), 300); } return; }
+    if (!el || el.dataset.v !== a.version) {
+      box.innerHTML = "";
+      el = h(`<div class="upd glass" data-v="${esc(a.version)}" role="status">
+        <div class="upd-top"><span class="upd-ic">${icon("download")}</span><div class="upd-t"><b>Hikari ${esc(a.version)} est disponible</b><small></small></div>
+          <button class="btn sm icon ghost upd-x" title="Plus tard">${icon("x")}</button></div>
+        <div class="upd-notes"></div>
+        <div class="meter" hidden><i style="width:0"></i></div>
+        <div class="upd-act"><button class="btn ghost upd-more">Nouveautés</button><button class="btn primary upd-go">${icon("download")}<span>Mettre à jour</span></button></div>
+      </div>`);
+      $(".upd-notes", el).textContent = (a.notes || "").replace(/\r/g, "").replace(/^#+\s*/gm, "").trim().slice(0, 1500) || "Pas de notes pour cette version.";
+      $(".upd-x", el).onclick = () => { st.updHidden = a.version; renderUpdate(); };
+      $(".upd-more", el).onclick = () => el.classList.toggle("open");
+      $(".upd-go", el).onclick = async () => {
+        try { await call("updInstall"); }
+        catch (e) { toast(e.message, "err"); }
+      };
+      box.appendChild(el);
+    }
+    const mb = a.size ? ` · ${(a.size / 1048576).toFixed(1)} Mo` : "";
+    $(".upd-t small", el).textContent = u.status === "downloading" ? `Téléchargement… ${Math.round((u.progress || 0) * 100)} %`
+      : u.status === "installing" ? "Installation, Hikari va redémarrer…"
+      : u.status === "error" ? (u.error || "La mise à jour a échoué")
+      : `Version actuelle : ${st.version}${mb}`;
+    const meter = $(".meter", el);
+    meter.hidden = !busy;
+    $("i", meter).style.width = (u.status === "installing" ? 100 : Math.round((u.progress || 0) * 100)) + "%";
+    $(".upd-go", el).disabled = busy;
+    $(".upd-x", el).style.visibility = busy ? "hidden" : "";
+    $(".upd-go span", el).textContent = u.status === "error" ? "Réessayer" : busy ? "En cours…" : "Mettre à jour";
+  }
+  on("update", (u) => {
+    st.update = u;
+    renderUpdate();
+    const c = $(".set-card")?.parentElement && [...$$(".set-card")].find((x) => x.drawUpd);
+    if (c) c.drawUpd();
+  });
+
   // animated window background: node graph (default) or aurora blobs
   const graph = window.HikariGraph ? new HikariGraph($("#graph")) : null;
   function applyUiBg() {
@@ -1481,7 +1553,10 @@
   (async () => {
     try {
       const s = await call("getState");
-      Object.assign(st, { presets: s.presets || [], settings: s.settings, monitors: s.monitors, library: s.library, playlists: s.playlists, paused: s.paused, cacheBytes: s.cacheBytes, version: s.version });
+      Object.assign(st, { presets: s.presets || [], settings: s.settings, monitors: s.monitors, library: s.library, playlists: s.playlists, paused: s.paused, cacheBytes: s.cacheBytes, version: s.version, update: s.update || null });
+      const ju = s.update && s.update.justUpdated;
+      if (ju === "ok") { setTimeout(() => toast(`Hikari est à jour : version ${s.version}`, "ok", "sparkles"), 900); call("updSeen"); }
+      else if (ju === "failed") { setTimeout(() => toast("La mise à jour n'a pas pu être installée. Tes fichiers n'ont pas changé.", "err"), 900); call("updSeen"); }
     } catch (e) { console.error(e); }
     document.body.classList.toggle("reduced", !!st.settings.reducedMotion);
     applyUiBg();
@@ -1491,5 +1566,6 @@
     go(st.library.some((i) => i.source !== "builtin") ? "library" : "discover");
     requestAnimationFrame(() => document.body.classList.remove("booting"));
     setTimeout(markNav, 50);
+    renderUpdate();
   })();
 })();

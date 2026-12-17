@@ -78,6 +78,8 @@ public sealed class AppSettings
     public bool ReducedMotion { get; set; }
     /// <summary>Animated background of the library window: graph (linked nodes following the mouse) or aurora.</summary>
     public string UiBackground { get; set; } = "graph";
+    /// <summary>Look for a new release on GitHub about once a day.</summary>
+    public bool AutoUpdate { get; set; } = true;
     public bool AnimeNsfwFilter { get; set; } = true;
     public List<string> CatalogUrls { get; set; } = new();
     public Dictionary<string, MonitorAssignment> Monitors { get; set; } = new();

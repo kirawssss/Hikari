@@ -34,7 +34,10 @@ internal sealed class UiBridge : IDisposable
         _mgr.AudioForUi += OnAudio;
         _mgr.Widgets.LayoutChanged += OnLayout;
         _mgr.Widgets.PresetsChanged += OnPresets;
+        _mgr.Updater.Changed += OnUpdate;
     }
+
+    private void OnUpdate() => Emit("update", _mgr.Updater.Snapshot());
 
     private void OnData(string name, JsonNode data) => Emit("data", new { name, data });
     private void OnAudio(string raw)
@@ -57,6 +60,7 @@ internal sealed class UiBridge : IDisposable
         _mgr.AudioForUi -= OnAudio;
         _mgr.Widgets.LayoutChanged -= OnLayout;
         _mgr.Widgets.PresetsChanged -= OnPresets;
+        _mgr.Updater.Changed -= OnUpdate;
         _mgr.SetUiFeeds(Array.Empty<string>(), false);
         _searchCts?.Cancel();
     }
@@ -117,8 +121,21 @@ internal sealed class UiBridge : IDisposable
                     presets = _mgr.Widgets.PresetsJson(),
                     paused = _mgr.ManualPause,
                     cacheBytes = lib.CacheBytes,
-                    version = typeof(UiBridge).Assembly.GetName().Version?.ToString(3),
+                    version = Updater.CurrentVersion,
+                    update = _mgr.Updater.Snapshot(),
                 };
+
+            case "updCheck":
+                await _mgr.Updater.CheckAsync();
+                return _mgr.Updater.Snapshot();
+
+            case "updInstall":
+                await _mgr.Updater.InstallAsync();
+                return null;
+
+            case "updSeen":
+                _mgr.Updater.JustUpdated = null;
+                return null;
 
             case "search":
             {

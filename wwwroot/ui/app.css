@@ -383,6 +383,24 @@ input[type=color] { width: 40px; height: 32px; border: 1px solid var(--line); bo
 .url-list .u span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 
 /* ---------------- toasts / dropzone / burst ---------------- */
+/* update banner */
+#upd { position: fixed; z-index: 79; right: 22px; bottom: 22px; width: min(380px, calc(100vw - 44px)); pointer-events: none; }
+.upd { pointer-events: auto; padding: 16px 16px 14px; border-radius: 20px; display: flex; flex-direction: column; gap: 10px; animation: updIn .5s var(--ease-out) both; }
+.upd.out { animation: updOut .28s ease-in forwards; }
+.upd-top { display: flex; gap: 12px; align-items: center; }
+.upd-ic { width: 38px; height: 38px; flex: none; border-radius: 12px; display: grid; place-items: center; background: linear-gradient(135deg, #8b5cf6, #d946ef); box-shadow: 0 8px 24px -8px rgba(192, 132, 252, .9), inset 0 1px 0 rgba(255, 255, 255, .35); }
+.upd-ic .ico { width: 19px; height: 19px; }
+.upd-t { flex: 1; min-width: 0; }
+.upd-t b { display: block; font-size: 15px; }
+.upd-t small { color: var(--ink-3); }
+.upd-notes { max-height: 0; overflow: hidden; transition: max-height .4s var(--ease-out); white-space: pre-wrap; font-size: 12.5px; line-height: 1.5; color: rgba(237, 233, 254, .78); }
+.upd.open .upd-notes { max-height: 220px; overflow-y: auto; }
+.upd-act { display: flex; gap: 8px; justify-content: flex-end; }
+.upd .meter { height: 8px; }
+.upd .meter i { transition: width .25s linear; }
+@keyframes updIn { from { opacity: 0; transform: translateY(16px) scale(.97); } }
+@keyframes updOut { to { opacity: 0; transform: translateY(12px) scale(.97); } }
+body.reduced .upd, body.reduced .upd.out { animation: none; }
 #toasts { position: fixed; z-index: 80; bottom: 22px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
 .toast { display: flex; align-items: center; gap: 10px; padding: 11px 18px 11px 12px; border-radius: 16px; font-weight: 500; pointer-events: auto;
   background: linear-gradient(150deg, rgba(60, 34, 102, .86), rgba(26, 14, 48, .9)); animation: toastIn .6s var(--spring); }

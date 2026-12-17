@@ -53,6 +53,10 @@ public sealed class App : Application
         _mgr = new WallpaperManager(library);
         _mgr.StateChanged += UpdateTray;
         _mgr.OpenUiRequested += () => Dispatcher.InvokeAsync(ShowWindow);
+        if (e.Args.Contains("--updated")) _mgr.Updater.JustUpdated = "ok";
+        else if (e.Args.Contains("--update-failed")) _mgr.Updater.JustUpdated = "failed";
+        _mgr.Updater.Changed += OnUpdateChanged;
+        _mgr.Updater.RestartRequested += Quit;
         CreateTray();
 
         // Another launch asks us to show the window.
@@ -74,6 +78,7 @@ public sealed class App : Application
         }
 
         if (!e.Args.Contains("--background")) ShowWindow();
+        if (e.Args.Contains("--check-update")) _ = _mgr.Updater.CheckAsync();
     }
 
     private void LoadIcon()
@@ -112,6 +117,19 @@ public sealed class App : Application
         menu.Items.Add("Quitter", null, (_, _) => Quit());
         _tray.ContextMenuStrip = menu;
         _tray.MouseClick += (_, ev) => { if (ev.Button == Forms.MouseButtons.Left) ShowWindow(); };
+        _tray.BalloonTipClicked += (_, _) => ShowWindow();
+    }
+
+    private string? _notifiedVersion;
+
+    /// <summary>Tells the user once per version, with a tray notification, that an update is ready to install.</summary>
+    private void OnUpdateChanged()
+    {
+        var u = _mgr?.Updater.Available;
+        if (u == null || _tray == null || u.Version == _notifiedVersion) return;
+        _notifiedVersion = u.Version;
+        if (_window != null) return; // the open window shows its own banner
+        _tray.ShowBalloonTip(8000, "Mise à jour disponible", $"Hikari {u.Version} est disponible. Clique ici pour voir les nouveautés et l'installer.", Forms.ToolTipIcon.Info);
     }
 
     private void UpdateTray()

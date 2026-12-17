@@ -21,6 +21,7 @@ public sealed class WallpaperManager : IDisposable
     /// <summary>Raw audio spectrum message for the library page (widget studio).</summary>
     public event Action<string>? AudioForUi;
     public event Action? OpenUiRequested;
+    public Updater Updater { get; }
     private HashSet<string> _uiFeeds = new();
     private bool _uiAudio;
     private readonly MouseHook _hook;
@@ -52,6 +53,7 @@ public sealed class WallpaperManager : IDisposable
         _rotateTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(20) };
         _rotateTimer.Tick += (_, _) => RotateTick();
 
+        Updater = new Updater(() => Settings);
         Widgets = new WidgetService(this);
         Widgets.Data.Updated += OnData;
         Widgets.Data.HikariAction += a => HikariAction(null, a);
@@ -75,6 +77,7 @@ public sealed class WallpaperManager : IDisposable
         await BuildWindowsAsync();
         _gameTimer.Start();
         _rotateTimer.Start();
+        Updater.Start();
     }
 
     // ---------------- surfaces ----------------
