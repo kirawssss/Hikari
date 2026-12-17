@@ -73,7 +73,7 @@
   const st = {
     settings: {}, monitors: [], library: [], playlists: [], paused: false, cacheBytes: 0, version: "", update: null, updHidden: "",
     target: "all", page: "discover",
-    discover: { source: "wallhaven", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0 },
+    discover: { kind: "image", source: "wallgeneral", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0 },
     libFilter: "all", libQuery: "",
     downloads: new Map(),
     selMonitor: null,
@@ -329,17 +329,33 @@
   });
 
   // hover previews (video files and live shaders)
-  let hoverTimer = 0;
+  // While the list scrolls, cards slide under a still cursor: they must not each start a preview.
+  let hoverTimer = 0, scrolledAt = 0, hoverCard = null;
+  page.addEventListener("scroll", () => { scrolledAt = performance.now(); clearTimeout(hoverTimer); hoverTimer = 0; }, { passive: true });
+  function schedulePreview(c) {
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => {
+      hoverTimer = 0;
+      if (performance.now() - scrolledAt < 250 || !c.matches(":hover")) return;
+      hoverCard = c; startPreview(c);
+    }, 220);
+  }
   page.addEventListener("pointerover", (e) => {
     const c = e.target.closest(".card");
     if (!c || c.contains(e.relatedTarget)) return;
-    clearTimeout(hoverTimer);
-    hoverTimer = setTimeout(() => startPreview(c), 220);
+    schedulePreview(c);
+  });
+  // the cursor moves again after a scroll: preview the card it rests on
+  page.addEventListener("pointermove", (e) => {
+    if (hoverTimer) return;
+    const c = e.target.closest(".card");
+    if (c && c !== hoverCard) schedulePreview(c);
   });
   page.addEventListener("pointerout", (e) => {
     const c = e.target.closest(".card");
     if (!c || c.contains(e.relatedTarget)) return;
-    clearTimeout(hoverTimer);
+    clearTimeout(hoverTimer); hoverTimer = 0;
+    if (hoverCard === c) hoverCard = null;
     stopPreview(c);
   });
 
@@ -408,12 +424,14 @@
   // DISCOVER
   // ======================================================================
   const SOURCES = [
-    { v: "wallhaven", label: "Anime", icon: "sparkles", desc: "Des centaines de milliers d'illustrations anime et manga, animées par Hikari : parallaxe, pétales de sakura, pluie, lucioles…" },
-    { v: "pexels", label: "Pexels", icon: "film", desc: "Vidéos HD et 4K libres de droits : nature, villes, néons, espace, abstrait." },
-    { v: "pixabay", label: "Pixabay", icon: "film", desc: "Encore des milliers de vidéos libres de droits, idéales en boucle." },
-    { v: "catalog", label: "Mon catalogue", icon: "link", desc: "Tes propres liens vidéo et les catalogues partagés que tu as ajoutés dans les réglages." },
+    { v: "wallgeneral", kind: "image", label: "Fonds d'écran", icon: "image", desc: "Paysages, villes, espace, nature, art numérique, minimalisme : des centaines de milliers de fonds en haute définition, animés par Hikari." },
+    { v: "wallhaven", kind: "image", label: "Anime", icon: "sparkles", desc: "Des centaines de milliers d'illustrations anime et manga, animées par Hikari : parallaxe, pétales de sakura, pluie, lucioles…" },
+    { v: "pexels", kind: "video", label: "Pexels", icon: "film", desc: "Vidéos HD et 4K libres de droits : nature, villes, néons, espace, abstrait." },
+    { v: "pixabay", kind: "video", label: "Pixabay", icon: "film", desc: "Encore des milliers de vidéos libres de droits, idéales en boucle." },
+    { v: "catalog", kind: "both", label: "Mon catalogue", icon: "link", desc: "Tes propres liens et les catalogues partagés que tu as ajoutés dans les réglages." },
   ];
   const TAGS = {
+    wallgeneral: ["nature", "mountains", "city", "night", "space", "ocean", "forest", "minimalist", "abstract", "sunset", "aurora", "rain", "architecture", "cars", "landscape"],
     wallhaven: ["sakura", "night city", "scenery", "rain", "lofi", "sunset", "stars", "cyberpunk", "ocean", "train", "school", "forest", "snow", "space", "Studio Ghibli", "Your Name", "Demon Slayer", "Genshin Impact"],
     pexels: ["neon", "nature", "abstract", "space", "rain", "ocean", "city night", "clouds", "particles", "fire", "aurora", "forest", "underwater"],
     pixabay: ["loop", "abstract", "galaxy", "neon", "waterfall", "sakura", "snow", "fireplace", "particles", "waves", "tunnel"],
@@ -432,9 +450,17 @@
     el.appendChild(h(`<div class="hero"><div><h1>Découvrir</h1><p>${esc(src.desc)}</p></div></div>`));
 
     const tb = h(`<div class="toolbar"></div>`);
-    tb.appendChild(Object.assign(document.createElement("div"), { className: "glass pill", style: "padding:4px;height:44px;display:flex;align-items:center" }));
-    tb.firstChild.appendChild(seg(SOURCES, d.source, (v) => { d.source = v; d.query = ""; resetDiscover(); render(); }));
-    const search = h(`<label class="search glass">${icon("search")}<input placeholder="${d.source === "wallhaven" ? "Rechercher : personnage, anime, ambiance…" : "Rechercher des vidéos…"}" value="${esc(d.query)}"></label>`);
+    // first choose images or videos, then where they come from
+    const kindBox = h(`<div class="glass pill" style="padding:4px;height:44px;display:flex;align-items:center"></div>`);
+    kindBox.appendChild(seg([{ v: "image", label: "Images", icon: "image" }, { v: "video", label: "Vidéos", icon: "film" }], d.kind, (v) => {
+      d.kind = v; if (src.kind !== "both") d.source = SOURCES.find((s) => s.kind === v).v;
+      d.query = ""; resetDiscover(); render();
+    }));
+    tb.appendChild(kindBox);
+    const srcBox = h(`<div class="glass pill" style="padding:4px;height:44px;display:flex;align-items:center"></div>`);
+    srcBox.appendChild(seg(SOURCES.filter((s) => s.kind === d.kind || s.kind === "both"), d.source, (v) => { d.source = v; d.query = ""; resetDiscover(); render(); }));
+    tb.appendChild(srcBox);
+    const search = h(`<label class="search glass">${icon("search")}<input placeholder="${d.source === "wallhaven" ? "Rechercher : personnage, anime, ambiance…" : d.kind === "image" ? "Rechercher : montagne, ville, espace…" : "Rechercher des vidéos…"}" value="${esc(d.query)}"></label>`);
     const inp = $("input", search);
     const doSearch = () => { if (inp.value.trim() === d.query) return; d.query = inp.value.trim(); resetDiscover(); renderResults(); markChips(); };
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
@@ -446,7 +472,7 @@
       o.appendChild(seg([{ v: "landscape", label: "Paysage" }, { v: "portrait", label: "Portrait" }], d.orientation, (v) => { d.orientation = v; resetDiscover(); renderResults(); }));
       tb.appendChild(o);
     }
-    if (d.source === "wallhaven") {
+    if (d.source === "wallhaven" || d.source === "wallgeneral") {
       const o = h(`<div class="glass pill" style="padding:4px;height:44px;display:flex;align-items:center"></div>`);
       o.appendChild(seg([{ v: "top", label: "Top" }, { v: "latest", label: "Récents" }, { v: "views", label: "Populaires" }, { v: "random", label: "Aléatoire" }], d.sort, (v) => { d.sort = v; resetDiscover(); renderResults(); }));
       tb.appendChild(o);
@@ -472,7 +498,7 @@
     if (TAGS[d.source].length) el.appendChild(chips);
 
     el.appendChild(h(`<div id="results"></div>`));
-    el.appendChild(h(`<div class="note">${d.source === "wallhaven" ? "Illustrations : wallhaven.cc (filtre tout public actif)" : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
+    el.appendChild(h(`<div class="note">${d.source === "wallhaven" || d.source === "wallgeneral" ? "Images : wallhaven.cc (filtre tout public actif)" : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
     if (d.items.length) renderResults(true); else renderResults();
   };
 
@@ -513,6 +539,7 @@
     if (token !== d.token || !document.body.contains(box)) return;
     skels.forEach((s) => s.remove());
     if (res.error) return showDiscoverError(box, res.error);
+    if (d.source === "catalog") res.items = res.items.filter((it) => it.type === d.kind);
     const start = d.items.length;
     d.items.push(...res.items);
     d.hasMore = res.hasMore;
@@ -629,7 +656,7 @@
 
   function openLightbox(it, card) {
     const wrap = h(`<div class="modal-wrap"><div class="modal glass wide" style="padding:16px;gap:12px">
-      <div style="position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:${it.width && it.height ? it.width + "/" + it.height : "16/9"};max-height:64vh;margin:0 auto;width:100%"></div>
+      <div style="position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:${it.width && it.height ? it.width + "/" + it.height : "16/9"};margin:0 auto;width:min(100%, calc(64vh * ${it.width && it.height ? it.width + " / " + it.height : "16 / 9"}))"></div>
       <div class="row-line"><div class="lbl"><b>${esc(it.title)}</b><small>${esc([it.author, resLabel(it.width, it.height), it.width && it.height ? it.width + "×" + it.height : ""].filter(Boolean).join(" · "))}</small></div>
       <div style="display:flex;gap:8px">${it.page ? `<button class="btn" data-a="src">${icon("external")}<span>Source</span></button>` : ""}
       <button class="btn" data-a="dl">${icon("download")}<span>Bibliothèque</span></button>
@@ -915,6 +942,14 @@
     const th = $(".thumb", c);
     th.setAttribute("style", itemThumbStyle(it));
     th.style.backgroundSize = "cover"; th.style.backgroundPosition = "center";
+    // portrait wallpapers are shown whole, over a blurred copy of themselves
+    if (it.height > it.width && it.type !== "html" && it.type !== "shader") {
+      c.classList.add("tall");
+      th.style.backgroundSize = "contain"; th.style.backgroundRepeat = "no-repeat";
+      const back = h(`<div class="thumb-back"></div>`);
+      back.setAttribute("style", itemThumbStyle(it));
+      c.insertBefore(back, th);
+    }
     if (it.type === "video" && !it.thumbUrl && it.mediaUrl) {
       const v = h(`<video class="thumb" muted preload="metadata" style="width:100%;height:100%;object-fit:cover"></video>`);
       v.src = it.mediaUrl + "#t=1.5";

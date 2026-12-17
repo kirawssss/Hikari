@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -16,6 +16,8 @@ internal sealed class WallpaperWindow : Form
 {
     public string MonitorId { get; }
     public Rectangle Bounds2 { get; private set; }
+    /// <summary>The last "area" message sent to the page (free part of the screen around the taskbar).</summary>
+    public string? LastArea { get; set; }
     public bool NeedsAudio { get; private set; }
     public bool NeedsMouse { get; private set; }
     public HashSet<string> Feeds { get; private set; } = new();

@@ -28,7 +28,8 @@ public sealed class Sources
         {
             return source switch
             {
-                "wallhaven" => await Wallhaven(query, page, orientation, sort, ct),
+                "wallhaven" => await Wallhaven(query, page, orientation, sort, "010", ct),
+                "wallgeneral" => await Wallhaven(query, page, orientation, sort, "100", ct),
                 "pexels" => await Pexels(query, page, orientation, ct),
                 "pixabay" => await Pixabay(query, page, orientation, ct),
                 "catalog" => await Catalog(query, ct),
@@ -52,11 +53,11 @@ public sealed class Sources
     }
 
     // ---------------- Wallhaven (anime) ----------------
-    private async Task<SearchResult> Wallhaven(string q, int page, string orientation, string sort, CancellationToken ct)
+    private async Task<SearchResult> Wallhaven(string q, int page, string orientation, string sort, string categories, CancellationToken ct)
     {
         var s = _settings();
         var sorting = sort switch { "latest" => "date_added", "random" => "random", "views" => "views", _ => "toplist" };
-        var url = $"https://wallhaven.cc/api/v1/search?categories=010&purity=100&sorting={sorting}&order=desc&page={page}" +
+        var url = $"https://wallhaven.cc/api/v1/search?categories={categories}&purity=100&sorting={sorting}&order=desc&page={page}" +
                   $"&atleast={(orientation == "portrait" ? "1080x1920" : "1920x1080")}&ratios={(orientation == "portrait" ? "portrait" : "landscape")}";
         if (sorting == "toplist") url += "&topRange=1y";
         if (!string.IsNullOrWhiteSpace(q)) url += "&q=" + Uri.EscapeDataString(q);
@@ -72,8 +73,10 @@ public sealed class Sources
             {
                 Source = "wallhaven", Type = "image",
                 RemoteId = d.GetProperty("id").GetString()!,
-                Title = string.IsNullOrEmpty(tags) ? "Illustration anime" : tags,
-                Thumb = d.GetProperty("thumbs").GetProperty("large").GetString(),
+                Title = string.IsNullOrEmpty(tags) ? (categories == "010" ? "Illustration anime" : "Fond d'écran") : tags,
+                // "original" keeps the picture's own shape; "large" is cut to 3:2 and hides most of a portrait
+                Thumb = d.GetProperty("thumbs").TryGetProperty("original", out var orig) && orig.GetString() is { Length: > 0 } o
+                    ? o : d.GetProperty("thumbs").GetProperty("large").GetString(),
                 Url = d.GetProperty("path").GetString()!,
                 Width = d.GetProperty("dimension_x").GetInt32(),
                 Height = d.GetProperty("dimension_y").GetInt32(),
@@ -91,9 +94,11 @@ public sealed class Sources
     {
         var key = _settings().PexelsKey;
         if (string.IsNullOrWhiteSpace(key)) return new SearchResult { Error = "NEEDKEY:pexels" };
+        // "popular" knows no orientation: portrait screens get a search that does
+        if (string.IsNullOrWhiteSpace(q) && orientation == "portrait") q = "aesthetic";
         var url = string.IsNullOrWhiteSpace(q)
-            ? $"https://api.pexels.com/videos/popular?per_page=24&page={page}&min_duration=5"
-            : $"https://api.pexels.com/videos/search?per_page=24&page={page}&query={Uri.EscapeDataString(q)}&orientation={(orientation == "portrait" ? "portrait" : "landscape")}";
+            ? $"https://api.pexels.com/videos/popular?per_page=40&page={page}&min_duration=5"
+            : $"https://api.pexels.com/videos/search?per_page=40&page={page}&query={Uri.EscapeDataString(q)}&orientation={(orientation == "portrait" ? "portrait" : "landscape")}";
         using var doc = await GetJson(url, ("Authorization", key), ct);
         var res = new SearchResult();
         foreach (var v in doc.RootElement.GetProperty("videos").EnumerateArray())
@@ -129,7 +134,7 @@ public sealed class Sources
     {
         var key = _settings().PixabayKey;
         if (string.IsNullOrWhiteSpace(key)) return new SearchResult { Error = "NEEDKEY:pixabay" };
-        var url = $"https://pixabay.com/api/videos/?key={Uri.EscapeDataString(key)}&per_page=24&page={page}&safesearch=true&order={(string.IsNullOrWhiteSpace(q) ? "popular" : "popular")}";
+        var url = $"https://pixabay.com/api/videos/?key={Uri.EscapeDataString(key)}&per_page=80&page={page}&safesearch=true&order=popular";
         if (!string.IsNullOrWhiteSpace(q)) url += "&q=" + Uri.EscapeDataString(q);
         using var doc = await GetJson(url, null, ct);
         var res = new SearchResult();
@@ -166,7 +171,7 @@ public sealed class Sources
             res.Items.Add(item);
         }
         int total = doc.RootElement.GetProperty("totalHits").GetInt32();
-        res.HasMore = page * 24 < total;
+        res.HasMore = page * 80 < total;
         return res;
     }
 

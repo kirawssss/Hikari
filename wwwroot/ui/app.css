@@ -187,12 +187,17 @@ h1, h2, h3 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sa
   transform-style: preserve-3d; transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateZ(0);
   transition: transform .6s var(--spring), box-shadow .4s;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .09), 0 18px 40px -22px rgba(0, 0, 0, .9);
-  animation: cardIn .8s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 38ms); cursor: pointer; }
-.grid.portrait .card { aspect-ratio: 9 / 15; }
+  animation: cardIn .8s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 38ms); cursor: pointer;
+  /* cards scrolled far away are not drawn: long lists stay as light as short ones */
+  content-visibility: auto; contain-intrinsic-size: auto 300px auto 190px; }
+.grid.portrait .card { aspect-ratio: 9 / 16; contain-intrinsic-size: auto 190px auto 340px; }
 @keyframes cardIn { from { opacity: 0; transform: perspective(900px) translateY(26px) scale(.96); filter: blur(8px); } }
 .card:hover { box-shadow: 0 0 0 1px rgba(216, 180, 254, .45), 0 28px 60px -24px rgba(139, 92, 246, .85); transition: transform .15s ease-out, box-shadow .4s; }
 .card .thumb { position: absolute; inset: 0; background: center/cover no-repeat; transition: transform 1.2s var(--ease-out), filter .4s; }
 .card:hover .thumb { transform: scale(1.07); }
+.card .thumb-back { position: absolute; inset: -24px; background-position: center !important; background-size: cover !important; filter: blur(20px) brightness(.55) saturate(1.2); }
+.card.tall:hover .thumb { transform: scale(1.03); }
+.card.tall video.preview { object-fit: contain; }
 .card video.preview, .card canvas.preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .5s; }
 .card video.preview.on, .card canvas.preview.on { opacity: 1; }
 .card .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7, 4, 15, 0) 40%, rgba(7, 4, 15, .88)); }
@@ -233,7 +238,7 @@ h1, h2, h3 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sa
 @keyframes fadeIn { from { opacity: 0; } }
 
 .skeleton { border-radius: 20px; aspect-ratio: 16/10; background: linear-gradient(100deg, rgba(255, 255, 255, .04) 30%, rgba(255, 255, 255, .1) 50%, rgba(255, 255, 255, .04) 70%) 0 0/300% 100%; animation: shimmer 1.6s linear infinite; }
-.grid.portrait .skeleton { aspect-ratio: 9/15; }
+.grid.portrait .skeleton { aspect-ratio: 9/16; }
 @keyframes shimmer { to { background-position: -150% 0; } }
 
 .empty { display: grid; place-items: center; text-align: center; padding: 60px 30px; border-radius: 26px; }

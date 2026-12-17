@@ -87,7 +87,7 @@
   }
 
   function placeOverlay() {
-    const r = R.screen.getBoundingClientRect(), ov = $("#ed-ov");
+    const r = R.area.getBoundingClientRect(), ov = $("#ed-ov");
     if (!ov) return;
     Object.assign(ov.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
   }
@@ -200,7 +200,7 @@
     const box = $("#ed-boxes");
     if (!box) return;
     placeOverlay();
-    const W = R.screen.clientWidth, H = R.screen.clientHeight;
+    const W = R.area.clientWidth, H = R.area.clientHeight;
     box.innerHTML = "";
     if (E.test) return;
     for (const w of selW()) {
@@ -226,7 +226,7 @@
 
   function guides(lines) {
     const svg = $("#ed-guides"); if (!svg) return;
-    const W = R.screen.clientWidth, H = R.screen.clientHeight;
+    const W = R.area.clientWidth, H = R.area.clientHeight;
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     svg.innerHTML = lines.map(([k, v]) => (k === "x" ? `<line x1="${v}" x2="${v}" y1="0" y2="${H}"/>` : `<line y1="${v}" y2="${v}" x1="0" x2="${W}"/>`)).join("");
   }
@@ -235,7 +235,7 @@
   // pointer: select, move, scale, rotate, resize, drop new widgets
   // ======================================================================
   function bindPointer() {
-    const scr = R.screen;
+    const scr = R.area;
     const down = (e) => {
       if (!E || E.test || e.button !== 0) return;
       const handle = e.target.closest(".hd");
@@ -277,11 +277,11 @@
     });
   }
 
-  function screenPt(e) { const r = R.screen.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, W: r.width, H: r.height }; }
+  function screenPt(e) { const r = R.area.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, W: r.width, H: r.height }; }
 
   function relRect(id) {
     const inst = R.eng.inst.get(id); if (!inst) return null;
-    const r = inst.body.getBoundingClientRect(), s = R.screen.getBoundingClientRect();
+    const r = inst.body.getBoundingClientRect(), s = R.area.getBoundingClientRect();
     return { l: r.left - s.left, t: r.top - s.top, r: r.right - s.left, b: r.bottom - s.top, w: r.width, h: r.height };
   }
 
@@ -408,7 +408,7 @@
     if (k.startsWith("arrow") && E.sel.length) {
       e.preventDefault();
       snapshot(true);
-      const step = e.shiftKey ? 10 : 1, W = R.screen.clientWidth, H = R.screen.clientHeight;
+      const step = e.shiftKey ? 10 : 1, W = R.area.clientWidth, H = R.area.clientHeight;
       for (const w of selW()) {
         if (w.locked) continue;
         if (k === "arrowleft") w.x -= step / W; if (k === "arrowright") w.x += step / W;
@@ -899,14 +899,14 @@
       add(anchorPicker(w.anchor, (k) => {
         // keep the widget where it is on screen while its anchor moves
         snapshot();
-        const r = relRect(w.id), W = R.screen.clientWidth, H = R.screen.clientHeight, [ax, ay] = HW.ANCHORS[k];
+        const r = relRect(w.id), W = R.area.clientWidth, H = R.area.clientHeight, [ax, ay] = HW.ANCHORS[k];
         w.anchor = k;
         if (r && !w.rot) { w.x = +((r.l + r.w * ax) / W).toFixed(4); w.y = +((r.t + r.h * ay) / H).toFixed(4); }
         changed(w, "geo"); renderRight();
       }));
       add(sect("Aligner sur l'écran"));
       const al = h(`<div class="ec-line wrap"></div>`);
-      const alignTo = (k, val, anc) => () => { snapshot(); const [ax, ay] = HW.ANCHORS[w.anchor || "c"]; const r = relRect(w.id), W = R.screen.clientWidth, H = R.screen.clientHeight; if (!r) return; const m = 0.03;
+      const alignTo = (k, val, anc) => () => { snapshot(); const [ax, ay] = HW.ANCHORS[w.anchor || "c"]; const r = relRect(w.id), W = R.area.clientWidth, H = R.area.clientHeight; if (!r) return; const m = 0.03;
         if (k === "x") w.x = +(val === 0 ? m + (r.w / W) * ax : val === 1 ? 1 - m - (r.w / W) * (1 - ax) : 0.5 - (r.w / W) * (0.5 - ax)).toFixed(4);
         else w.y = +(val === 0 ? m + (r.h / H) * ay : val === 1 ? 1 - m - (r.h / H) * (1 - ay) : 0.5 - (r.h / H) * (0.5 - ay)).toFixed(4);
         changed(w, "geo"); renderRight(); void anc; };
@@ -953,7 +953,7 @@
     const body = h(`<div class="ec-scroll"></div>`);
     P.append(h(`<div class="ec-head"><span class="ic">${ico("open")}</span><div><b>${sel.length} widgets sélectionnés</b><small>Déplace-les ensemble ou aligne-les</small></div></div>`), body);
     const rects = sel.map((w) => ({ w, r: relRect(w.id) })).filter((x) => x.r);
-    const W = R.screen.clientWidth, H = R.screen.clientHeight;
+    const W = R.area.clientWidth, H = R.area.clientHeight;
     const align = (fn) => () => { snapshot(); for (const x of rects) { fn(x); R.eng.restyle(x.w.id); } drawBoxes(); queueSave(); };
     const minL = Math.min(...rects.map((x) => x.r.l)), maxR = Math.max(...rects.map((x) => x.r.r)), minT = Math.min(...rects.map((x) => x.r.t)), maxB = Math.max(...rects.map((x) => x.r.b));
     const shiftX = (x, dx) => (x.w.x += dx / W), shiftY = (x, dy) => (x.w.y += dy / H);

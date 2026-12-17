@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
@@ -54,7 +54,7 @@ public sealed class WallpaperManager : IDisposable
         _streamTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(33) };
         _streamTimer.Tick += (_, _) => StreamTick();
         _gameTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1000) };
-        _gameTimer.Tick += async (_, _) => await GameTick();
+        _gameTimer.Tick += async (_, _) => { CheckWorkAreas(); await GameTick(); };
         _rotateTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(20) };
         _rotateTimer.Tick += (_, _) => RotateTick();
 
@@ -178,6 +178,32 @@ public sealed class WallpaperManager : IDisposable
         w.CurrentItemId = item.Id;
         item.LastUsed = DateTime.UtcNow;
         w.Post(LoadMessage(item));
+        w.LastArea = AreaMessage(w);
+        w.Post(w.LastArea);
+    }
+
+    /// <summary>The part of the monitor the taskbar leaves free, as fractions of the screen: widgets stay inside it.
+    /// An auto-hidden taskbar takes no room, so the widgets then use the whole screen.</summary>
+    private static string AreaMessage(WallpaperWindow w)
+    {
+        var b = w.Bounds2;
+        var a = System.Windows.Forms.Screen.FromRectangle(b).WorkingArea;
+        if (b.Width <= 0 || b.Height <= 0 || !a.IntersectsWith(b)) a = b;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        string F(double v) => Math.Clamp(v, 0, 0.4).ToString("0.####", inv);
+        return $"{{\"t\":\"area\",\"left\":{F((a.Left - b.Left) / (double)b.Width)},\"top\":{F((a.Top - b.Top) / (double)b.Height)},\"right\":{F((b.Right - a.Right) / (double)b.Width)},\"bottom\":{F((b.Bottom - a.Bottom) / (double)b.Height)}}}";
+    }
+
+    /// <summary>Follows the taskbar: shown, auto-hidden, moved to another edge or resized.</summary>
+    private void CheckWorkAreas()
+    {
+        foreach (var w in _windows.Values)
+        {
+            var msg = AreaMessage(w);
+            if (msg == w.LastArea) continue;
+            w.LastArea = msg;
+            w.Post(msg);
+        }
     }
 
     private string LoadMessage(WallpaperItem item)

@@ -71,7 +71,8 @@
     hitTimer = 0;
     if (!host) return;
     const dpr = window.devicePixelRatio || 1;
-    const rects = editing() ? [] : engine.hitRects().map((r) => r.map((v) => Math.round(v * dpr)));
+    const ox = wlayer.offsetLeft, oy = wlayer.offsetTop;
+    const rects = editing() ? [] : engine.hitRects().map((r) => [r[0] + ox, r[1] + oy, r[2], r[3]].map((v) => Math.round(v * dpr)));
     const k = JSON.stringify(rects);
     if (k === lastHits) return;
     lastHits = k;
@@ -87,12 +88,22 @@
   }
   const R = {
     get screen() { return screenEl; },
+    get area() { return wlayer; },
     get eng() { return engine; },
     fit, call,
     save: (list) => saveWidgets(list),
     done: () => { if (host) send({ t: "editDone" }); else send({ t: "editDone" }); },
     announce: () => { announceNeeds(); scheduleHits(); kick(); },
   };
+
+  // ---------- free area ----------
+  // The host says how much of the screen the taskbar takes; widgets live in the rest. Nothing when it auto-hides.
+  function setArea(a) {
+    const pc = (v) => (Math.max(0, Math.min(0.4, +v || 0)) * 100).toFixed(3) + "%";
+    Object.assign(wlayer.style, { left: pc(a.left), top: pc(a.top), right: pc(a.right), bottom: pc(a.bottom) });
+    if (window.HikariEditor && HikariEditor.active()) HikariEditor.changed();
+    kick(); scheduleHits();
+  }
 
   // ---------- sizing ----------
   function size() {
@@ -336,6 +347,7 @@
       case "fps":
         fps = m.fps; if (m.renderScale) { renderScale = m.renderScale; size(); }
         break;
+      case "area": setArea(m); break;
       case "pause": setPaused(true); break;
       case "resume": setPaused(false); break;
       case "audio":
