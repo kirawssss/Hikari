@@ -1634,10 +1634,15 @@ hikari.on("media", (m) => {
         if (name === "media") {
           // Keep the playback clock continuous: small corrections are absorbed over ~1 s instead of jumping.
           const old = this.D.media, before = old && old.active ? this.mediaPos() : null;
-          d.at = d.at || Date.now(); this.mediaAt = performance.now();
+          // The position was read when the host published it (d.at). A value can arrive much later: the host
+          // re-sends its last reading when a surface comes back from a pause, and only publishes again when the
+          // player drifts. Count the time elapsed since the reading, not since its arrival.
+          d.at = d.at || Date.now();
+          this.mediaAt = performance.now() - clamp(Date.now() - d.at, 0, 864e5);
           this.D[name] = d;
+          this.mcorr = 0;
           const same = old && old.active && d.active && old.title === d.title && old.artist === d.artist && old.playing && d.playing;
-          const diff = before == null ? 0 : before - num(d.position);
+          const diff = before == null ? 0 : before - this.mediaPos();
           this.mcorr = same && Math.abs(diff) < 1.5 ? diff : 0;
           this.mcorrAt = performance.now();
         } else this.D[name] = d;
