@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -201,14 +201,17 @@ public sealed class Library
             Type = r.Type, Source = r.Source, RemoteId = r.RemoteId, RemoteUrl = r.Page ?? url,
             Author = r.Author, Width = r.Width, Height = r.Height,
         };
-        var ext = GuessExt(url, r.Type);
+        var (fileUrl, referer) = await Sources.ResolveDownloadAsync(r, url, ct);
+        var ext = GuessExt(fileUrl, r.Type);
         var name = item.Id + ext;
         var dest = Path.Combine(Paths.Items, name);
 
         try
         {
-        using (var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
+        using (var req = new HttpRequestMessage(HttpMethod.Get, fileUrl))
         {
+            if (referer != null) req.Headers.Referrer = new Uri(referer);
+            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             resp.EnsureSuccessStatusCode();
             var total = resp.Content.Headers.ContentLength ?? 0;
             await using var src = await resp.Content.ReadAsStreamAsync(ct);
@@ -301,7 +304,7 @@ public sealed class Library
         try
         {
             var e = Path.GetExtension(new Uri(url).AbsolutePath).ToLowerInvariant();
-            if (e.Length is > 1 and <= 5) return e;
+            if (e is ".mp4" or ".webm" or ".mkv" or ".mov" or ".gif" or ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp") return e;
         }
         catch { }
         return type == "image" ? ".jpg" : ".mp4";

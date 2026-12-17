@@ -1,4 +1,5 @@
 using System;
+using Rx = System.Text.RegularExpressions.Regex;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
@@ -31,6 +32,8 @@ public sealed class Sources
                 "wallhaven" => await Wallhaven(query, page, orientation, sort, "010", ct),
                 "wallgeneral" => await Wallhaven(query, page, orientation, sort, "100", ct),
                 "motionbgs" => await MotionBgs(query, page, orientation, ct),
+                "moewalls" or "wallpaperwaifu" => await WpWalls(source, query, page, orientation, ct),
+                "desktophut" => await DesktopHut(query, page, orientation, ct),
                 "pexels" => await Pexels(query, page, orientation, ct),
                 "pixabay" => await Pixabay(query, page, orientation, ct),
                 "catalog" => await Catalog(query, ct),
@@ -144,6 +147,116 @@ public sealed class Sources
         if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         resp.EnsureSuccessStatusCode();
         return await resp.Content.ReadAsStringAsync(ct);
+    }
+
+    // ---------------- MoeWalls / Wallpaper Waifu (live wallpapers) ----------------
+    // Both used with their permission (December 2026), credited under every wallpaper. Same site engine: a list page
+    // per 16-22 wallpapers; the file itself is only looked up when the user downloads one (ResolveDownloadAsync).
+    private static readonly Dictionary<string, (string Host, string Name)> WpSites = new()
+    {
+        ["moewalls"] = ("moewalls.com", "MoeWalls"),
+        ["wallpaperwaifu"] = ("wallpaperwaifu.com", "Wallpaper Waifu"),
+    };
+
+    private async Task<SearchResult> WpWalls(string source, string q, int page, string orientation, CancellationToken ct)
+    {
+        var (host, name) = WpSites[source];
+        q = (q ?? "").Trim();
+        var path = (page > 1 ? $"/page/{page}/" : "/") + (q.Length > 0 ? "?s=" + Uri.EscapeDataString(q) : "");
+        string? html = await GetPage($"https://{host}{path}", ct);
+        if (html == null) return new SearchResult { HasMore = false };
+
+        var res = new SearchResult { HasMore = html.Contains($"/page/{page + 1}/") };
+        var all = new List<RemoteItem>();
+        foreach (var chunk in html.Split("<article").Skip(1))
+        {
+            var id = Rx.Match(chunk, "post-(\\d+)").Groups[1].Value;
+            var link = Rx.Match(chunk, $"<a [^>]*href=\"(https://{Rx.Escape(host)}/[^\"]+/)\"[^>]*>");
+            var thumb = Rx.Match(chunk, $"(?:data-)?src=\"(https://{Rx.Escape(host)}/wp-content/uploads/(\\d{{4}})/\\d\\d/([^\"]+?)-thumb(?:-\\d+x\\d+)?\\.(?:jpg|jpeg|png|webp))\"");
+            if (id.Length == 0 || !link.Success || !thumb.Success) continue;
+            var title = Rx.Match(link.Value, "title=\"([^\"]+)\"").Groups[1].Value;
+            if (title.Length == 0) title = Rx.Match(chunk, "class=\"(?:wall-caption|[^\"]*entry-title)\"[^>]*>\\s*(?:<a[^>]*>)?([^<]+)").Groups[1].Value;
+            title = Rx.Replace(System.Net.WebUtility.HtmlDecode(title).Trim(), "\\s*Live Wallpaper$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var r = Rx.Match(chunk, "/resolution/(\\d+)x(\\d+)/");
+            int w = r.Success ? int.Parse(r.Groups[1].Value) : 1920, h = r.Success ? int.Parse(r.Groups[2].Value) : 1080;
+            var t = thumb.Groups[1].Value;
+            // a sharper thumbnail when the site lists one
+            var big = Rx.Match(chunk, $"https://{Rx.Escape(host)}/wp-content/uploads/[^\" ]+-thumb-728x410\\.(?:jpg|jpeg|png|webp)");
+            if (big.Success) t = big.Value;
+            all.Add(new RemoteItem
+            {
+                Source = source, Type = "video", RemoteId = id, Title = title, Author = name,
+                Thumb = t, Page = link.Groups[1].Value, Url = link.Groups[1].Value, Width = w, Height = h,
+                Preview = $"https://{host}/wp-content/uploads/preview/{thumb.Groups[2].Value}/{thumb.Groups[3].Value}-preview.webm",
+            });
+        }
+        // these sites have few vertical wallpapers: a portrait search keeps them first, or shows the rest whole ("Auto")
+        bool portrait = orientation == "portrait";
+        var fit = all.Where(i => (i.Height > i.Width) == portrait).ToList();
+        res.Items = fit.Count > 0 ? fit : all;
+        return res;
+    }
+
+    // ---------------- DesktopHut (live wallpapers) ----------------
+    // Used with their permission (December 2026), credited under every wallpaper. One list page of 30 per request.
+    private async Task<SearchResult> DesktopHut(string q, int page, string orientation, CancellationToken ct)
+    {
+        q = (q ?? "").Trim();
+        bool portrait = orientation == "portrait";
+        string path = q.Length > 0 ? "/search?q=" + Uri.EscapeDataString(q) + (page > 1 ? "&page=" + page : "")
+            : portrait ? "/category/phone-live-wallpapers" + (page > 1 ? "?page=" + page : "")
+            : page > 1 ? "/?page=" + page : "/";
+        string? html = await GetPage("https://www.desktophut.com" + path, ct);
+        if (html == null) return new SearchResult { HasMore = false };
+
+        var res = new SearchResult { HasMore = html.Contains("page=" + (page + 1)) };
+        foreach (System.Text.RegularExpressions.Match m in Rx.Matches(html,
+            "<a href=\"(/[^\"]+)\" class=\"[^\"]*wallpaper-card[^\"]*\"[^>]*>([\\s\\S]*?)</a>"))
+        {
+            var body = m.Groups[2].Value;
+            var img = Rx.Match(body, "<img src=\"(https://www\\.desktophut\\.com/images/([^\"/]+)\\.(?:webp|jpg|jpeg|png))\"");
+            var r = Rx.Match(body, "badge-res\">\\s*(\\d+)x(\\d+)");
+            // only plain videos: "Scene"/"WEB" entries are Wallpaper Engine projects, not files Hikari can play
+            if (!img.Success || !r.Success) continue;
+            int w = int.Parse(r.Groups[1].Value), h = int.Parse(r.Groups[2].Value);
+            if (!portrait && h > w) continue;
+            var title = Rx.Match(body, "class=\"card-title\">([^<]+)").Groups[1].Value;
+            res.Items.Add(new RemoteItem
+            {
+                Source = "desktophut", Type = "video", RemoteId = m.Groups[1].Value.TrimStart('/'),
+                Title = Rx.Replace(System.Net.WebUtility.HtmlDecode(title).Trim(), "\\s*Live Wallpaper$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+                Thumb = img.Groups[1].Value, Page = "https://www.desktophut.com" + m.Groups[1].Value, Author = "DesktopHut",
+                Url = "https://www.desktophut.com" + m.Groups[1].Value, // the file link is read from this page at download time
+                Preview = Rx.Match(body, "data-src=\"([^\"]+\\.mp4)\"").Groups[1].Value is { Length: > 0 } p ? p : null,
+                Width = w, Height = h,
+            });
+        }
+        return res;
+    }
+
+    private static async Task<string?> GetPage(string url, CancellationToken ct)
+    {
+        using var resp = await Http.GetAsync(url, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadAsStringAsync(ct);
+    }
+
+    /// <summary>For sources whose file link is only on the wallpaper's own page: one request, at download time.</summary>
+    public static async Task<(string Url, string? Referer)> ResolveDownloadAsync(RemoteItem r, string url, CancellationToken ct)
+    {
+        if (r.Source == "desktophut" && !url.Contains("/files/"))
+        {
+            var page = await GetPage(url, ct) ?? throw new InvalidOperationException("Ce fond n'existe plus sur DesktopHut");
+            var f = Rx.Match(page, "https://(?:www|media)\\.desktophut\\.com/files/[^\"'\\s<>]+\\.(?:mp4|webm)");
+            if (!f.Success) throw new InvalidOperationException("Lien de téléchargement introuvable sur DesktopHut");
+            return (f.Value, url);
+        }
+        if (!WpSites.TryGetValue(r.Source ?? "", out var site) || url.Contains("/download.php")) return (url, null);
+        var html = await GetPage(url, ct) ?? throw new InvalidOperationException("Ce fond n'existe plus sur " + site.Name);
+        var m = Rx.Match(html, "id=\"(?:moe|wf)-download\"[^>]*?data-url=\"([^\"]+)\"");
+        if (!m.Success) throw new InvalidOperationException("Lien de téléchargement introuvable sur " + site.Name);
+        return ($"https://go.{site.Host}/download.php?video={m.Groups[1].Value}", url);
     }
 
     // ---------------- Pexels (video) ----------------
