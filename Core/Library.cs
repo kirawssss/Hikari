@@ -154,6 +154,8 @@ public sealed class Library
                         it.Settings["kenburns"] = true;
                         it.Settings["parallax"] = 0.25;
                     }
+                    // videos follow the mouse too, from the start (can be turned off in the wallpaper's settings)
+                    else if (type == "video") it.Settings["parallax"] = 0.25;
                 }
                 added.Add(it);
             }
@@ -247,6 +249,7 @@ public sealed class Library
             item.Settings["parallax"] = 0.3;
             if (r.Source == "wallhaven") { item.Settings["effect"] = "sakura"; item.Settings["effectDensity"] = 0.45; }
         }
+        if (r.Type == "video") item.Settings["parallax"] = 0.25;
         else if (!string.IsNullOrEmpty(r.Thumb))
         {
             try
@@ -282,6 +285,7 @@ public sealed class Library
         item.LocalPath = "items/" + Path.GetFileName(file);
         item.SizeBytes = new FileInfo(file).Length;
         item.Settings["volume"] = 0;
+        item.Settings["parallax"] = 0.25;
         if (!string.IsNullOrEmpty(info.Thumbnail))
         {
             try
