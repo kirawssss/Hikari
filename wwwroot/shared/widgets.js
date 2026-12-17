@@ -956,10 +956,13 @@
       const p = P(inst);
       inst.c.innerHTML = `<canvas class="vz" style="width:${p.w}em;height:${p.h}em"></canvas>`;
       inst.st.cv = inst.c.firstChild; inst.st.g = inst.st.cv.getContext("2d"); inst.st.sm = []; inst.st.pk = [];
+      // size known without reading the layout every frame (a read right after the frame's style writes forces a full relayout)
+      inst.st.ro = new ResizeObserver((es) => { const r = es[es.length - 1].contentRect; inst.st.cw = r.width; inst.st.ch = r.height; });
+      inst.st.ro.observe(inst.st.cv);
     },
     onFrame(inst) {
       const p = P(inst), v = variant(inst), cv = inst.st.cv, g = inst.st.g, eng = inst.eng;
-      const W = Math.round(cv.clientWidth * eng.dpr), H = Math.round(cv.clientHeight * eng.dpr);
+      const W = Math.round((inst.st.cw ?? cv.clientWidth) * eng.dpr), H = Math.round((inst.st.ch ?? cv.clientHeight) * eng.dpr);
       if (!W || !H) return;
       if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
       g.clearRect(0, 0, W, H);
@@ -1450,6 +1453,7 @@ hikari.on("media", (m) => {
       this.audio = { b: new Array(48).fill(0), bass: 0, sb: 0 };
       this.mouse = { x: 0.5, y: 0.5 };
       this.paused = false; this.u = 1; this.dpr = window.devicePixelRatio || 1;
+      new ResizeObserver((es) => { const r = es[es.length - 1].contentRect; this.lw = r.width; this.lh = r.height; }).observe(this.layer);
       this.timers = {};
       this.mediaAt = 0;
     }
@@ -1589,9 +1593,12 @@ hikari.on("media", (m) => {
       }
     }
     pause(p) {
+      const was = this.paused;
       this.paused = p;
       this.layer.classList.toggle("paused", p);
       this.schedule();
+      // coming back: refresh every widget at once so nothing shows a stale value (clock, music…)
+      if (was && !p) for (const [, i] of this.inst) if (!i.w.hidden && i.def.tick) { try { i.def.tick(i); } catch (e) { console.error(e); } }
     }
 
     // ---------------- per-frame work (called by the renderer loop) ----------------
@@ -1604,7 +1611,7 @@ hikari.on("media", (m) => {
         const bg = this.bg;
         if (bg && s.follow !== false && (Math.abs(bg.s - 1) > 1e-4 || bg.tx || bg.ty)) {
           // same motion as the wallpaper under the widget anchor point
-          const W = this.layer.clientWidth, H = this.layer.clientHeight;
+          const W = this.lw ?? this.layer.clientWidth, H = this.lh ?? this.layer.clientHeight;
           let ox = (num(i.w.x, 0.5) * W - W / 2) * (bg.s - 1) + bg.tx, oy = (num(i.w.y, 0.5) * H - H / 2) * (bg.s - 1) + bg.ty;
           const r = (-num(i.w.rot) * Math.PI) / 180;
           if (r) { const c = Math.cos(r), sn = Math.sin(r); [ox, oy] = [ox * c - oy * sn, ox * sn + oy * c]; }

@@ -30,6 +30,7 @@ public sealed class WallpaperManager : IDisposable
 
     private readonly Dictionary<string, WallpaperWindow> _windows = new();
     private readonly HashSet<string> _gamePaused = new();
+    private DesktopOcclusion? _occlusion;
     private readonly AudioAnalyzer _audio = new();
     private readonly DispatcherTimer _streamTimer;
     private readonly DispatcherTimer _gameTimer;
@@ -78,6 +79,11 @@ public sealed class WallpaperManager : IDisposable
         _gameTimer.Start();
         _rotateTimer.Start();
         Updater.Start();
+        _occlusion = new DesktopOcclusion();
+        _occlusion.Changed += ApplyHidden;
+        // a monitor showing again may also mean a fullscreen game just closed: re-check game mode at once instead of within a second
+        _occlusion.Changed += () => _ = GameTick();
+        _occlusion.Evaluate(allowHide: false);
     }
 
     // ---------------- surfaces ----------------
@@ -102,7 +108,7 @@ public sealed class WallpaperManager : IDisposable
             var w = new WallpaperWindow(s.DeviceName, s.Bounds);
             w.NeedsChanged += () => { UpdateStreaming(); PushFeeds(w); };
             w.HitsChanged += UpdateHook;
-            w.EditEnded += () => { UpdateHook(); UpdateStreaming(); StateChanged?.Invoke(); };
+            w.EditEnded += () => { UpdateHook(); UpdateStreaming(); StateChanged?.Invoke(); _occlusion?.Evaluate(allowHide: false); };
             w.HostCommand = SurfaceCommand;
             _windows[s.DeviceName] = w;
             await w.InitAsync(env);
@@ -324,6 +330,14 @@ public sealed class WallpaperManager : IDisposable
         await ApplyPauseAsync();
     }
 
+    /// <summary>Stops drawing on monitors that windows cover completely; resumes them as soon as any part shows.</summary>
+    private void ApplyHidden()
+    {
+        if (_occlusion == null) return;
+        foreach (var (id, w) in _windows) w.SetHidden(_occlusion.Hidden.Contains(id));
+        UpdateStreaming();
+    }
+
     private async Task ApplyPauseAsync()
     {
         foreach (var (id, w) in _windows)
@@ -349,8 +363,8 @@ public sealed class WallpaperManager : IDisposable
     private void UpdateStreaming()
     {
         var active = _windows.Values.Where(w => !w.IsPausedSurface).ToList();
-        bool audio = active.Any(w => w.NeedsAudio) || _uiAudio;
-        bool mouse = active.Any(w => w.NeedsMouse);
+        bool audio = active.Any(w => w.NeedsAudio && !w.IsHidden) || _uiAudio;
+        bool mouse = active.Any(w => w.NeedsMouse && !w.IsHidden);
         Widgets.Data.SetWanted(active.SelectMany(w => w.Feeds).Concat(_uiFeeds));
         UpdateHook();
         if (audio) _audio.Start(); else _audio.Stop();
@@ -549,6 +563,7 @@ public sealed class WallpaperManager : IDisposable
         _hook.Dispose();
         Widgets.Data.Dispose();
         _shell.Dispose();
+        _occlusion?.Dispose();
         foreach (var w in _windows.Values) { try { w.Close(); w.Dispose(); } catch { } }
         _windows.Clear();
         DesktopHost.RefreshSystemWallpaper();

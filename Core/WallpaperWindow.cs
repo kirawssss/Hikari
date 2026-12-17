@@ -170,6 +170,7 @@ internal sealed class WallpaperWindow : Form
     public async Task BeginEditAsync(JsonObject init)
     {
         if (IsPausedSurface) await SetPausedAsync(false);
+        if (IsHidden) SetHidden(false);
         Editing = true;
         var h = Handle;
         Native.SetParent(h, IntPtr.Zero);
@@ -200,6 +201,28 @@ internal sealed class WallpaperWindow : Form
         EditEnded?.Invoke();
     }
 
+    /// <summary>True while windows cover this monitor completely: the renderer stops drawing but keeps its last
+    /// frame on screen and its data up to date, so it can continue instantly the moment the desktop shows.</summary>
+    public bool IsHidden { get; private set; }
+    private bool _rendererPaused;
+
+    private void SyncRendererPause()
+    {
+        bool want = IsPausedSurface || IsHidden;
+        if (want == _rendererPaused) return;
+        _rendererPaused = want;
+        Post(want ? "{\"t\":\"pause\"}" : "{\"t\":\"resume\"}");
+    }
+
+    public void SetHidden(bool hidden)
+    {
+        if (Editing) hidden = false;
+        if (hidden == IsHidden) return;
+        IsHidden = hidden;
+        SyncRendererPause();
+        NeedsChanged?.Invoke();
+    }
+
     /// <summary>Full stop: hides the surface and freezes the renderer process (0 % GPU / CPU).</summary>
     public async Task SetPausedAsync(bool paused)
     {
@@ -209,7 +232,7 @@ internal sealed class WallpaperWindow : Form
         var core = _web.CoreWebView2;
         if (paused)
         {
-            Post("{\"t\":\"pause\"}");
+            SyncRendererPause();
             await Task.Delay(60);
             if (!IsPausedSurface) return;
             _web.Visible = false;
@@ -219,7 +242,7 @@ internal sealed class WallpaperWindow : Form
         {
             try { if (core.IsSuspended) core.Resume(); core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; } catch { }
             _web.Visible = true;
-            Post("{\"t\":\"resume\"}");
+            SyncRendererPause();
         }
         NeedsChanged?.Invoke();
     }
