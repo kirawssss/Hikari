@@ -10,7 +10,7 @@
   // and are matched with elementFromPoint, which only sees elements that take pointer events.
   if (!PREVIEW && !STUDIO) document.body.classList.add("desk");
   // general volume of every wallpaper (Réglages, or "Couper le son" near the clock), sent by Hikari
-  let master = 1;
+  let master = 1, blendOn = true;
   const speedOf = () => Math.max(0.1, Math.min(10, +S.speed || 1));
 
   const DEFAULTS = {
@@ -132,7 +132,9 @@
 
     if (it.type === "video") {
       const v = document.createElement("video");
-      v.src = it.url; v.loop = true; v.muted = true; v.playsInline = true; v.autoplay = true;
+      // the smooth slow-motion file, when there is one made for this speed: it is already slowed and plays at ×1
+      L.smoothOn = wantSmooth();
+      v.src = L.smoothOn ? it.smoothUrl : it.url; v.loop = true; v.muted = true; v.playsInline = true; v.autoplay = true;
       v.preload = "auto"; v.disablePictureInPicture = true;
       media.appendChild(v);
       L.video = v;
@@ -143,7 +145,7 @@
       });
       v.play().catch(() => { });
       v.addEventListener("loadedmetadata", () => { if (layer === L) applySettings(); });
-      L.dispose = () => { v.pause(); v.removeAttribute("src"); v.load(); };
+      L.dispose = () => { if (L.blend) L.blend.stop = true; v.pause(); v.removeAttribute("src"); v.load(); };
     } else if (it.type === "image") {
       const img = document.createElement("img");
       img.decoding = "async";
@@ -212,7 +214,18 @@
       setBackdrop(fit === "blur", filters.join(" "));
     }
     if (layer.video) {
-      layer.video.playbackRate = speedOf();
+      const v = layer.video, smooth = wantSmooth();
+      if (smooth !== !!layer.smoothOn) {
+        // speed changed to / away from the one the smooth file was made for: same moment, other file
+        const t = v.currentTime, k = item.smoothSpeed || 1;
+        layer.smoothOn = smooth;
+        v.src = smooth ? item.smoothUrl : item.url;
+        v.addEventListener("loadedmetadata", () => { try { v.currentTime = smooth ? t / k : t * k; } catch { } v.playbackRate = smooth ? 1 : speedOf(); }, { once: true });
+        if (!paused) v.play().catch(() => { });
+      }
+      setBlend(blendOn && !smooth && speedOf() < 0.95);
+      if (layer.blend) { layer.blend.out.style.objectFit = v.style.objectFit; layer.blend.out.style.objectPosition = v.style.objectPosition; }
+      layer.video.playbackRate = smooth ? 1 : speedOf();
       const vol = Math.max(0, Math.min(1, (S.volume || 0) * master));
       layer.video.muted = vol === 0 || PREVIEW;
       layer.video.volume = vol;
@@ -224,6 +237,56 @@
     m.style.transform = "";
     announceNeeds();
     kick();
+  }
+
+  function wantSmooth() {
+    return !!(item && item.smoothUrl && item.smoothSpeed && Math.abs(speedOf() - item.smoothSpeed) < 0.006);
+  }
+
+  // A slowed video has fewer pictures a second (×0.1 turns 30 into 3): instead of jumping from one to the next, it
+  // fades between the last two, so it stays smooth. The copies are no bigger than the screen needs.
+  function setBlend(on) {
+    const L = layer;
+    if (!L || !L.video) return;
+    if (!on || !L.video.requestVideoFrameCallback) {
+      if (L.blend) { L.blend.stop = true; L.blend.out.remove(); L.blend = null; }
+      return;
+    }
+    if (L.blend) return;
+    const v = L.video, out = document.createElement("canvas");
+    out.className = "blend";
+    out.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0";
+    const a = document.createElement("canvas"), b = document.createElement("canvas");
+    const B = { out, g: out.getContext("2d"), a, b, ga: a.getContext("2d"), gb: b.getContext("2d"), have: 0, at: 0, gap: 0, stop: false };
+    const grab = () => {
+      if (B.stop) return;
+      if (v.videoWidth && v.videoHeight) {
+        const d = window.devicePixelRatio || 1;
+        const sw = (screenEl.clientWidth || innerWidth) * d, sh = (screenEl.clientHeight || innerHeight) * d;
+        const k = Math.min(1, Math.max(sw / v.videoWidth, sh / v.videoHeight));
+        const w = Math.max(2, Math.round(v.videoWidth * k)), h = Math.max(2, Math.round(v.videoHeight * k));
+        if (out.width !== w || out.height !== h) { for (const c of [out, B.a, B.b]) { c.width = w; c.height = h; } B.have = 0; B.gap = 0; B.at = 0; }
+        // the newest picture becomes the previous one, the new one is copied in
+        [B.a, B.b] = [B.b, B.a]; [B.ga, B.gb] = [B.gb, B.ga];
+        try { B.gb.drawImage(v, 0, 0, w, h); } catch { }
+        const t = performance.now();
+        if (B.at) { const g = t - B.at; B.gap = B.gap ? B.gap * 0.7 + g * 0.3 : g; }
+        B.at = t; B.have = Math.min(2, B.have + 1);
+        if (B.have === 2) out.style.opacity = "1";
+      }
+      v.requestVideoFrameCallback(grab);
+    };
+    v.requestVideoFrameCallback(grab);
+    L.blend = B;
+    L.media.appendChild(out);
+    kick();
+  }
+
+  function drawBlend(B) {
+    if (B.have < 2 || !B.gap) return;
+    const t = Math.min(1, (performance.now() - B.at) / B.gap);
+    B.g.globalAlpha = 1; B.g.drawImage(B.a, 0, 0);
+    B.g.globalAlpha = t; B.g.drawImage(B.b, 0, 0);
   }
 
   // "auto": a picture shaped like the screen fills it; one of the other shape (a landscape video on a portrait
@@ -280,7 +343,7 @@
     if (paused) return false;
     if (engine.wantsFrame()) return true;
     if (!layer) return false;
-    return layer.type === "shader" || S.parallax > 0 || S.kenburns || effects.active || viz.active || S.audioReact > 0;
+    return layer.type === "shader" || !!layer.blend || S.parallax > 0 || S.kenburns || effects.active || viz.active || S.audioReact > 0;
   }
 
   function kick() {
@@ -334,6 +397,7 @@
     // clickable areas move with the wallpaper: keep the desktop hit-test current
     if (engine.bg && now - (loop.hitAt || 0) > 300) { loop.hitAt = now; scheduleHits(); }
 
+    if (layer.blend) drawBlend(layer.blend);
     if (layer.shader) {
       layer.shader.render(clock, mouse, a, (S.hue || 0) * Math.PI / 180, S.intensity ?? 1);
     }
@@ -367,6 +431,7 @@
         if (m.fps !== undefined) fps = m.fps;
         if (m.renderScale) renderScale = m.renderScale;
         if (m.master !== undefined) master = Math.max(0, Math.min(1, +m.master));
+        if (m.blend !== undefined) blendOn = m.blend !== false;
         load(m.item, m.settings);
         engine.setLayout(Array.isArray(m.widgets) ? m.widgets : []);
         announceNeeds();
@@ -400,6 +465,7 @@
         break;
       case "master":
         master = Math.max(0, Math.min(1, +m.volume));
+        if (m.blend !== undefined && blendOn !== (m.blend !== false)) { blendOn = m.blend !== false; applySettings(); }
         if (layer && layer.video) { const vol = Math.max(0, Math.min(1, (S.volume || 0) * master)); layer.video.muted = vol === 0 || PREVIEW; layer.video.volume = vol; }
         break;
       case "fps":

@@ -24,6 +24,7 @@ public sealed class WallpaperManager : IDisposable
     /// <summary>The WebView2 browser process is gone: the app must restart to show wallpapers again.</summary>
     public event Action? BrowserLost;
     public Updater Updater { get; }
+    public SlowMotion Slow { get; }
     private HashSet<string> _uiFeeds = new();
     private bool _uiAudio;
     private readonly MouseHook _hook;
@@ -66,6 +67,13 @@ public sealed class WallpaperManager : IDisposable
 
         Updater = new Updater(() => Settings);
         Widgets = new WidgetService(this);
+        Slow = new SlowMotion(this);
+        Slow.Ready += id => _dispatcher.InvokeAsync(() =>
+        {
+            foreach (var w in _windows.Values.Where(w => w.CurrentItemId == id).ToList()) LoadOn(w.MonitorId);
+            var it = Library.Get(id);
+            Notice?.Invoke($"Ralenti fluide prêt : {it?.Title ?? "ta vidéo"}");
+        });
         Widgets.Data.Updated += OnData;
         Widgets.Data.HikariAction += a => HikariAction(null, a);
         Widgets.LayoutChanged += OnLayoutChanged;
@@ -225,7 +233,10 @@ public sealed class WallpaperManager : IDisposable
             {
                 ["id"] = item.Id, ["type"] = item.Type, ["title"] = item.Title, ["shaderId"] = item.ShaderId,
                 ["url"] = item.LocalPath != null ? Paths.MediaUrl(item.LocalPath) : null,
+                ["smoothUrl"] = item.SmoothFile != null && System.IO.File.Exists(Paths.FullMediaPath(item.SmoothFile)) ? Paths.MediaUrl(item.SmoothFile) : null,
+                ["smoothSpeed"] = item.SmoothSpeed,
             },
+            ["blend"] = Settings.SlowBlend,
             ["settings"] = item.Settings.DeepClone(),
             ["widgets"] = Widgets.LayoutFor(item),
             ["fps"] = Settings.FpsLimit,
@@ -240,7 +251,7 @@ public sealed class WallpaperManager : IDisposable
     /// <summary>Sends the general volume to every screen at once.</summary>
     public void PushMaster()
     {
-        var msg = $"{{\"t\":\"master\",\"volume\":{MasterVolume().ToString(System.Globalization.CultureInfo.InvariantCulture)}}}";
+        var msg = $"{{\"t\":\"master\",\"volume\":{MasterVolume().ToString(System.Globalization.CultureInfo.InvariantCulture)},\"blend\":{(Settings.SlowBlend ? "true" : "false")}}}";
         foreach (var w in _windows.Values) w.Post(msg);
     }
 
@@ -360,6 +371,12 @@ public sealed class WallpaperManager : IDisposable
         StateChanged?.Invoke();
     }
 
+    /// <summary>Shows this item again on every screen that has it (its file changed).</summary>
+    public void ReloadItem(string itemId)
+    {
+        foreach (var w in _windows.Values.Where(w => w.CurrentItemId == itemId).ToList()) LoadOn(w.MonitorId);
+    }
+
     /// <summary>Live customisation: pushes new settings to every surface showing this item.</summary>
     public void UpdateItemSettings(string itemId, JsonObject settings)
     {
@@ -389,7 +406,7 @@ public sealed class WallpaperManager : IDisposable
     {
         s.Monitors = Settings.Monitors;
         s.FirstRunDone = true;
-        bool masterChanged = s.MuteAll != Settings.MuteAll || Math.Abs(s.MasterVolume - Settings.MasterVolume) > 0.0001;
+        bool masterChanged = s.MuteAll != Settings.MuteAll || s.SlowBlend != Settings.SlowBlend || Math.Abs(s.MasterVolume - Settings.MasterVolume) > 0.0001;
         bool fpsChanged = s.FpsLimit != Settings.FpsLimit || Math.Abs(s.RenderScale - Settings.RenderScale) > 0.001;
         bool startupChanged = s.StartWithWindows != Settings.StartWithWindows;
         Lang.Setting = s.Language ?? "auto";
@@ -773,6 +790,7 @@ public sealed class WallpaperManager : IDisposable
 
     public void Dispose()
     {
+        Slow.CancelAll();
         _streamTimer.Stop(); _gameTimer.Stop(); _rotateTimer.Stop();
         _hotkeys?.Dispose();
         _audio.Dispose();

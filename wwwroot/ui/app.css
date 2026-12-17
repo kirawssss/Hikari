@@ -519,3 +519,29 @@ body.ui-frozen *, body.ui-frozen *::before, body.ui-frozen *::after { animation-
 /* speed from 0.1x to 10x */
 .range.speed .speed-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .range.speed .speed-chips .chip { padding: 3px 9px; font-size: 11.5px; }
+
+/* smooth slow motion: sidebar chip and job list */
+#jobs { margin-top: auto; }
+#jobs:empty { display: none; }
+#jobs + .now { margin-top: 10px; }
+.jobs-chip { position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); color: var(--ink); text-align: left; cursor: pointer; background: rgba(168, 85, 247, .10); }
+.jobs-chip > svg { width: 18px; height: 18px; flex: none; color: #c4b5fd; animation: jobsPulse 1.8s ease-in-out infinite; }
+.jobs-chip span { display: flex; flex-direction: column; min-width: 0; }
+.jobs-chip b { font-size: 12.5px; font-weight: 600; }
+.jobs-chip small { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jobs-chip i { position: absolute; left: 0; bottom: 0; height: 2px; width: var(--p); background: linear-gradient(90deg, #a855f7, #ec4899); transition: width .4s; }
+.jobs-chip:hover { background: rgba(168, 85, 247, .18); }
+@keyframes jobsPulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .jobs-chip > svg { animation: none; } }
+.jobs-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
+.job { padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, .18); border: 1px solid var(--line); }
+.job-top, .job-bot { display: flex; align-items: center; gap: 8px; }
+.job-top b { flex: 1; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-sp { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.job-bar { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .08); margin: 8px 0 6px; overflow: hidden; }
+.job-bar i { display: block; height: 100%; background: linear-gradient(90deg, #a855f7, #ec4899); transition: width .4s; }
+.job.done .job-bar i { background: #22c55e; }
+.job.error .job-bar i, .job.cancelled .job-bar i { background: rgba(255, 255, 255, .25); }
+.job-bot small { color: var(--ink-3); font-size: 11.5px; }
+.job-bot small:first-child { flex: 1; }
+.job.error .job-bot small:first-child { color: #fda4af; }

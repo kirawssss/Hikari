@@ -188,13 +188,13 @@ public static class YouTube
     }
 
     /// <summary>Installs the missing tools with winget (user-initiated from the UI).</summary>
-    public static async Task InstallToolsAsync(CancellationToken ct)
+    public static async Task InstallToolsAsync(CancellationToken ct, bool ffmpegOnly = false)
     {
         var winget = Find("winget.exe") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "winget.exe");
         if (!File.Exists(winget)) throw new InvalidOperationException("winget est introuvable sur ce PC.");
         foreach (var (exe, pkg) in new[] { ("yt-dlp.exe", "yt-dlp.yt-dlp"), ("ffmpeg.exe", "Gyan.FFmpeg") })
         {
-            if (Find(exe) != null) continue;
+            if (Find(exe) != null || (ffmpegOnly && exe != "ffmpeg.exe")) continue;
             var (code, _, err) = await Run(winget, new[] { "install", "--id", pkg, "-e", "--silent", "--accept-source-agreements", "--accept-package-agreements", "--scope", "user" }, null, ct);
             if (Find(exe) == null) throw new InvalidOperationException($"Installation de {pkg} échouée ({code}). {CleanError(err)}");
         }
@@ -211,7 +211,7 @@ public static class YouTube
         return line.Length > 220 ? line[..220] + "…" : line;
     }
 
-    private static async Task<(int code, string stdout, string stderr)> Run(string exe, IEnumerable<string> args, Action<string>? onLine, CancellationToken ct)
+    internal static async Task<(int code, string stdout, string stderr)> Run(string exe, IEnumerable<string> args, Action<string>? onLine, CancellationToken ct, bool lowPriority = false)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -226,6 +226,7 @@ public static class YouTube
         p.OutputDataReceived += (_, e) => { if (e.Data == null) return; outSb.AppendLine(e.Data); onLine?.Invoke(e.Data); };
         p.ErrorDataReceived += (_, e) => { if (e.Data == null) return; errSb.AppendLine(e.Data); onLine?.Invoke(e.Data); };
         p.Start();
+        if (lowPriority) try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
         p.BeginOutputReadLine(); p.BeginErrorReadLine();
         using (ct.Register(() => { try { p.Kill(true); } catch { } }))
             await p.WaitForExitAsync(ct).ContinueWith(_ => { }, CancellationToken.None);

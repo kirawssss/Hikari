@@ -30,6 +30,7 @@ internal sealed class UiBridge : IDisposable
         Taste.Shared.Enabled = _mgr.Settings.Personalize;
         _core.WebMessageReceived += OnMessage;
         _mgr.StateChanged += OnStateChanged;
+        _mgr.Slow.Changed += OnSmooth;
         _mgr.Library.Changed += OnLibraryChanged;
         _mgr.DataForUi += OnData;
         _mgr.AudioForUi += OnAudio;
@@ -86,6 +87,7 @@ internal sealed class UiBridge : IDisposable
     {
         Taste.Shared.SaveNow();
         _mgr.StateChanged -= OnStateChanged;
+        _mgr.Slow.Changed -= OnSmooth;
         _mgr.Library.Changed -= OnLibraryChanged;
         _mgr.DataForUi -= OnData;
         _mgr.AudioForUi -= OnAudio;
@@ -102,6 +104,17 @@ internal sealed class UiBridge : IDisposable
     }
 
     private void OnStateChanged() => Emit("state", new { monitors = _mgr.MonitorsState().ToList(), paused = _mgr.ManualPause });
+    // progress comes a few times a second from ffmpeg: at most 4 updates a second reach the page
+    private long _smoothAt;
+    private void OnSmooth()
+    {
+        var now = Environment.TickCount64;
+        bool busy = _mgr.Slow.Busy;
+        if (busy && now - _smoothAt < 250) return;
+        _smoothAt = now;
+        _window.Dispatcher.InvokeAsync(() => Emit("smooth", _mgr.Slow.Snapshot()));
+    }
+
     private void OnLibraryChanged() => _window.Dispatcher.InvokeAsync(() => Emit("library", LibraryJson()));
 
     private void Emit(string name, object data)
@@ -171,7 +184,31 @@ internal sealed class UiBridge : IDisposable
                     canUndo = _mgr.CanUndo,
                     lockScreenError = _mgr.LockScreenError,
                     tasteSignals = Taste.Shared.Signals,
+                    smoothJobs = _mgr.Slow.Snapshot(),
                 };
+
+            // ---- smooth slow motion ----
+            case "smoothStart":
+            {
+                if (YouTube.Find("ffmpeg.exe") == null) return new { needTools = true };
+                var job = _mgr.Slow.Start(Str(a, "id"), a.TryGetProperty("speed", out var sp) ? sp.GetDouble() : 0.5);
+                return new { started = job != null, already = job == null };
+            }
+            case "smoothInstall":
+                await YouTube.InstallToolsAsync(CancellationToken.None, ffmpegOnly: true);
+                return new { ok = YouTube.Find("ffmpeg.exe") != null };
+            case "smoothCancel": _mgr.Slow.Cancel(Str(a, "job")); return true;
+            case "smoothClear": _mgr.Slow.ClearFinished(); return true;
+            case "smoothJobs": return _mgr.Slow.Snapshot();
+            case "smoothRemove":
+            {
+                var it = lib.Get(Str(a, "id"));
+                if (it == null) return false;
+                SlowMotion.DeleteFile(it);
+                lib.Save();
+                _mgr.ReloadItem(it.Id);
+                return true;
+            }
 
             case "updCheck":
                 await _mgr.Updater.CheckAsync();

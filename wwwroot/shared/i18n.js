@@ -221,6 +221,16 @@
     "Reculer": "Send backward", "Tout derrière": "Send to back", "Nom du calque": "Layer name", "Empêche de le déplacer par erreur": "Prevents moving it by mistake",
     "Cliquable sur le bureau": "Clickable on the desktop", "Désactive-le si le widget gêne tes icônes": "Turn it off if the widget gets in the way of your icons",
     "{0:d} widgets sélectionnés": "{0} widgets selected",
+    // 1.4.6
+    "Ralenti fluide": "Smooth slow motion", "Me le proposer": "Ask me", "Toujours": "Always", "Jamais": "Never", "Calculs": "Work",
+    "Fondu entre les images": "Fade between frames", "En attendant (ou sans calcul), la vidéo passe en douceur d'une image à l'autre": "Meanwhile (or without the work), the video fades gently from one frame to the next",
+    "Une vidéo ralentie a moins d'images par seconde. Quand tu en ralentis une, Hikari peut calculer les images manquantes, une seule fois, et garder le résultat.": "A slowed video has fewer frames per second. When you slow one down, Hikari can work out the missing frames, once, and keep the result.",
+    "Au ralenti, ta vidéo a moins d'images par seconde. Hikari peut calculer les images manquantes pour qu'elle reste fluide (quelques minutes).": "Slowed down, your video has fewer frames per second. Hikari can work out the missing frames to keep it smooth (a few minutes).",
+    "Rendre fluide": "Make it smooth", "Suivre": "Follow", "Effacer les terminés": "Clear finished", "Fermer": "Close", "Annuler": "Cancel", "Retirer": "Remove",
+    "Ta vidéo est en cours d'amélioration. Elle sera plus fluide dans quelques minutes ; en attendant, elle passe en fondu d'une image à l'autre.": "Your video is being improved. It will be smoother in a few minutes; meanwhile it fades from one frame to the next.",
+    "Hikari calcule les images manquantes des vidéos ralenties, une à la fois, sans gêner le reste du PC. Tu peux fermer cette fenêtre : le calcul continue.": "Hikari works out the missing frames of slowed videos, one at a time, without slowing the rest of the PC. You can close this window: the work goes on.",
+    "Aucun calcul en cours. Ralentis une vidéo pour qu'Hikari te le propose.": "Nothing in progress. Slow a video down and Hikari will offer it.",
+    "Installer ffmpeg ?": "Install ffmpeg?", "Plus tard": "Later", "Installer": "Install", "En attente": "Waiting", "Prêt, déjà en place": "Ready, already in use", "Annulé": "Cancelled",
     // 1.4.5
     "Vitesse des animations": "Animation speed", "Mouvement": "Motion", "Aux vitesses extrêmes, le son de la vidéo est coupé. Le volume général et « Couper le son » sont dans les réglages.": "At extreme speeds the video's sound is cut. The general volume and “Mute” are in the settings.",
     "Son et téléchargements": "Sound and downloads", "Volume général des fonds": "Wallpaper volume", "Couper le son de tous les fonds": "Mute all wallpapers", "Aussi dans le menu de l'icône près de l'horloge": "Also in the menu of the icon near the clock",

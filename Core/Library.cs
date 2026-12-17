@@ -94,6 +94,7 @@ public sealed class Library
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
                 else if (File.Exists(full)) File.Delete(full);
             }
+            SlowMotion.DeleteFile(item);
             if (item.Thumb != null && item.Thumb.StartsWith("thumbs/"))
             {
                 var t = Paths.FullMediaPath(item.Thumb);

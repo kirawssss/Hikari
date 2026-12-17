@@ -27,6 +27,10 @@ public sealed class WallpaperItem
     public DateTime Added { get; set; } = DateTime.UtcNow;
     public DateTime LastUsed { get; set; } = DateTime.UtcNow;
     public JsonObject Settings { get; set; } = new();
+    /// <summary>Smooth slow-motion version of a video (missing pictures drawn by ffmpeg), relative to the media folder.</summary>
+    public string? SmoothFile { get; set; }
+    /// <summary>The speed that version was made for: it is already slowed, and plays at ×1.</summary>
+    public double SmoothSpeed { get; set; }
     /// <summary>Desktop widgets shown over this wallpaper (null = use the default layout).</summary>
     public JsonArray? Widgets { get; set; }
 }
@@ -74,6 +78,10 @@ public sealed class AppSettings
     /// <summary>Largest download, by the short side of the picture: 720, 1080, 1440, 2160 (4K), 0 = the size of the biggest screen,
     /// -1 = the biggest file the site has. Only sites that offer several sizes can follow it.</summary>
     public int DownloadQuality { get; set; } = 2160;
+    /// <summary>Smooth slow motion for slowed videos: "ask" (offer it), "always" (start on its own), "never".</summary>
+    public string SlowMotion { get; set; } = "ask";
+    /// <summary>A slowed video fades from one picture to the next, so it is never jerky.</summary>
+    public bool SlowBlend { get; set; } = true;
     public bool GameMode { get; set; } = true;
     public bool PauseAllMonitors { get; set; } = true;
     public bool StartWithWindows { get; set; }

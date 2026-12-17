@@ -68,6 +68,21 @@
         case "tasteMoreLike": return { query: (a.item.title || "").split(" ")[0] };
         case "diskUsage": return [{ id: "x1", title: "Night city", size: 412e6, type: "video", inUse: true }, { id: "x2", title: "Rainy alley", size: 251e6, type: "video", stale: true }, { id: "x3", title: "Starry sky", size: 18e6, type: "image", favorite: true }];
         case "freeSpace": return { count: 1, bytes: 251e6 };
+        case "smoothStart": {
+          const job = { id: "j" + Date.now(), itemId: a.id, title: (this.lib.find((x) => x.id === a.id) || {}).title || "Vidéo", speed: a.speed, state: "running", progress: 0, secondsLeft: null };
+          (this.jobs ||= []).unshift(job);
+          const emit = () => (listeners.smooth || []).forEach((f) => f(this.jobs.map((j) => ({ ...j }))));
+          const tick = setInterval(() => {
+            if (job.state !== "running") return clearInterval(tick);
+            job.progress = Math.min(1, job.progress + 0.05); job.secondsLeft = Math.round((1 - job.progress) * 180);
+            if (job.progress >= 1) { job.state = "done"; clearInterval(tick); }
+            emit();
+          }, 400);
+          setTimeout(emit, 50);
+          return { started: true };
+        }
+        case "smoothCancel": { const j = (this.jobs || []).find((x) => x.id === a.job); if (j) { if (j.state === "running") j.state = "cancelled"; else this.jobs.splice(this.jobs.indexOf(j), 1); } (listeners.smooth || []).forEach((f) => f((this.jobs || []).map((x) => ({ ...x })))); return true; }
+        case "smoothClear": this.jobs = (this.jobs || []).filter((x) => x.state === "running"); (listeners.smooth || []).forEach((f) => f(this.jobs.map((x) => ({ ...x })))); return true;
         case "tasteTop": return [{ feature: "rain", pref: 0.6 }, { feature: "cyberpunk", pref: 0.5 }, { feature: "night", pref: 0.3 }];
         default: return null;
       }
@@ -990,6 +1005,102 @@
   }
 
   // ======================================================================
+  // SMOOTH SLOW MOTION: a slowed video has fewer pictures a second. Meanwhile it fades from one picture to the
+  // next; on request (or always, in the settings), ffmpeg draws the missing pictures once, in the background.
+  // ======================================================================
+  st.smoothJobs = [];
+  let slowTimer = 0;
+  const slowAsked = new Set();
+  const smoothActive = () => st.smoothJobs.filter((j) => j.state === "queued" || j.state === "running");
+  const fmtLeft = (s) => s == null ? "calcul du temps restant…" : s < 60 ? "moins d'une minute" : s < 3600 ? `environ ${Math.round(s / 60)} min` : `environ ${Math.floor(s / 3600)} h ${String(Math.round((s % 3600) / 60)).padStart(2, "0")}`;
+  const fmtSpeed = (v) => "×" + String(+(+v).toFixed(2)).replace(".", ",");
+
+  function slowHint(it, v) {
+    clearTimeout(slowTimer);
+    slowTimer = setTimeout(() => {
+      const pref = st.settings.slowMotion || "ask";
+      if (v >= 0.95 || pref === "never" || it.type !== "video" || it.source === "builtin") return;
+      if (it.smoothFile && Math.abs((it.smoothSpeed || 0) - v) < 0.006) return;
+      if (smoothActive().some((j) => j.itemId === it.id && Math.abs(j.speed - v) < 0.006)) return;
+      if (pref === "always") return startSmooth(it, v);
+      const key = it.id + "@" + v.toFixed(2);
+      if (slowAsked.has(key)) return;
+      slowAsked.add(key);
+      toast("Au ralenti, ta vidéo a moins d'images par seconde. Hikari peut calculer les images manquantes pour qu'elle reste fluide (quelques minutes).", "info", "sparkles",
+        { label: "Rendre fluide", icon: "sparkles", fn: () => startSmooth(it, v) });
+    }, 1400);
+  }
+
+  async function startSmooth(it, v) {
+    let r;
+    try { r = await call("smoothStart", { id: it.id, speed: v }); }
+    catch (e) { return toast(e.message, "err"); }
+    if (r && r.needTools) {
+      const m = modal(`<h2>Installer ffmpeg ?</h2>
+        <p style="color:var(--ink-2)">Pour calculer les images manquantes, Hikari utilise ffmpeg, un outil gratuit (le même que pour les vidéos YouTube). Il s'installe une seule fois, avec le gestionnaire de Windows.</p>
+        <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn ghost" data-close>Plus tard</button><button class="btn primary" data-go>${icon("download")}<span>Installer</span></button></div>`);
+      $("[data-go]", m).onclick = async (e) => {
+        const b = e.currentTarget; b.disabled = true; b.querySelector("span").textContent = "Installation…";
+        try { const ok = await call("smoothInstall"); m.close(); if (ok && ok.ok) startSmooth(it, v); else toast("ffmpeg n'a pas pu être installé", "err"); }
+        catch (err) { m.close(); toast(err.message, "err"); }
+      };
+      return;
+    }
+    if (r && r.already) return toast("Cette vidéo est déjà fluide à cette vitesse", "ok", "sparkles");
+    toast("Ta vidéo est en cours d'amélioration. Elle sera plus fluide dans quelques minutes ; en attendant, elle passe en fondu d'une image à l'autre.", "info", "sparkles",
+      { label: "Suivre", icon: "clock", fn: openSmooth });
+  }
+
+  function smoothList(box) {
+    box.innerHTML = "";
+    if (!st.smoothJobs.length) { box.appendChild(h(`<small style="color:var(--ink-3)">Aucun calcul en cours. Ralentis une vidéo pour qu'Hikari te le propose.</small>`)); return; }
+    for (const j of st.smoothJobs) {
+      const label = { queued: "En attente", running: fmtLeft(j.secondsLeft), done: "Prêt, déjà en place", error: "Échec : " + (j.error || ""), cancelled: "Annulé" }[j.state] || j.state;
+      const row = h(`<div class="job ${j.state}">
+        <div class="job-top"><b>${esc(j.title || "Vidéo")}</b><span class="job-sp">${fmtSpeed(j.speed)}</span></div>
+        <div class="job-bar"><i style="width:${Math.round((j.state === "done" ? 1 : j.progress || 0) * 100)}%"></i></div>
+        <div class="job-bot"><small>${esc(label)}</small><small>${j.state === "running" ? Math.round((j.progress || 0) * 100) + " %" : ""}</small>
+        <button class="btn sm ghost">${j.state === "queued" || j.state === "running" ? "Annuler" : "Retirer"}</button></div></div>`);
+      $("button", row).onclick = () => call("smoothCancel", { job: j.id });
+      box.appendChild(row);
+    }
+  }
+
+  let smoothModal = null;
+  function openSmooth() {
+    smoothModal = modal(`<h2>Ralenti fluide</h2>
+      <p style="color:var(--ink-2);margin-top:-4px">Hikari calcule les images manquantes des vidéos ralenties, une à la fois, sans gêner le reste du PC. Tu peux fermer cette fenêtre : le calcul continue.</p>
+      <div class="jobs-list"></div>
+      <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn ghost" data-clear>Effacer les terminés</button><button class="btn" data-close>Fermer</button></div>`);
+    smoothList($(".jobs-list", smoothModal));
+    $("[data-clear]", smoothModal).onclick = () => call("smoothClear");
+  }
+
+  function renderJobs() {
+    const el = $("#jobs");
+    if (!el) return;
+    const act = smoothActive();
+    if (!act.length) { el.innerHTML = ""; return; }
+    const run = act.find((j) => j.state === "running") || act[0];
+    const p = Math.round((run.progress || 0) * 100);
+    el.innerHTML = `<button class="jobs-chip glass" title="Suivre le ralenti fluide">${icon("sparkles")}<span><b>Amélioration ${p} %</b><small>${esc(act.length > 1 ? act.length + " vidéos" : run.state === "queued" ? "en attente" : fmtLeft(run.secondsLeft))}</small></span><i style="--p:${p}%"></i></button>`;
+    $("button", el).onclick = openSmooth;
+  }
+
+  on("smooth", (jobs) => {
+    const before = new Map(st.smoothJobs.map((j) => [j.id, j.state]));
+    st.smoothJobs = jobs || [];
+    for (const j of st.smoothJobs) {
+      const was = before.get(j.id);
+      if (was && was !== "done" && j.state === "done") toast(`Ralenti fluide prêt : ${j.title}`, "ok", "sparkles");
+      if (was && was !== "error" && j.state === "error") toast(`Ralenti fluide impossible : ${j.error || "erreur"}`, "err");
+    }
+    renderJobs();
+    if (smoothModal && smoothModal.isConnected) smoothList($(".jobs-list", smoothModal));
+    const box = $("#set-jobs"); if (box) smoothList(box);
+  });
+
+  // ======================================================================
   // YOUTUBE: paste a link, pick the part to keep
   // ======================================================================
   const fmtT = (s) => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; const h = Math.floor(m / 60); const ss = r.toFixed(1).padStart(4, "0"); return h ? `${h}:${String(m % 60).padStart(2, "0")}:${ss}` : `${m}:${ss}`; };
@@ -1410,7 +1521,7 @@
           range("Position horizontale", S.posX, 0, 100, 1, (v) => v + " %", set("posX")),
           range("Position verticale", S.posY, 0, 100, 1, (v) => v + " %", set("posY")));
       }
-      if (it.type === "video") add(title("Lecture"), speedRange("Vitesse", S.speed, set("speed")), range("Son de la vidéo", S.volume, 0, 1, 0.01, (v) => (v === 0 ? "Muet" : pct(v)), set("volume")),
+      if (it.type === "video") add(title("Lecture"), speedRange("Vitesse", S.speed, (v) => { set("speed")(v); slowHint(it, v); }), range("Son de la vidéo", S.volume, 0, 1, 0.01, (v) => (v === 0 ? "Muet" : pct(v)), set("volume")),
         h(`<small class="hint" style="color:var(--ink-2);margin-top:-4px">Aux vitesses extrêmes, le son de la vidéo est coupé. Le volume général et « Couper le son » sont dans les réglages.</small>`));
       if (it.type === "image") add(title("Mouvement"), speedRange("Vitesse des animations", S.speed, set("speed")));
       if (it.type === "shader") add(title("Shader"), speedRange("Vitesse d'animation", S.speed, set("speed")), range("Intensité", S.intensity, 0.3, 1.6, 0.01, pct, set("intensity")));
@@ -1708,6 +1819,18 @@
     q.appendChild(seg([{ v: "0", label: "Mon écran" }, { v: "720", label: "720p" }, { v: "1080", label: "1080p" }, { v: "1440", label: "1440p" }, { v: "2160", label: "4K" }, { v: "-1", label: "Maximum" }],
       String(S.downloadQuality ?? 2160), (v) => { S.downloadQuality = +v; saveSettings(); resetDiscover(); }));
     snd.append(q, h(`<small style="color:var(--ink-3)">La plus grande taille que Hikari télécharge, quand le site en propose plusieurs (Pexels, Pixabay, MotionBGs, LiveWallpapers4Free). « Mon écran » prend la taille de ton plus grand écran, « Maximum » le plus gros fichier disponible (jusqu'à 8K). Les autres sites n'ont qu'une taille.</small>`));
+
+    const slow = card("sparkles", "Ralenti fluide");
+    const sm = h(`<div class="glass pill" style="padding:4px;display:inline-flex;align-self:flex-start"></div>`);
+    sm.appendChild(seg([{ v: "ask", label: "Me le proposer" }, { v: "always", label: "Toujours" }, { v: "never", label: "Jamais" }], S.slowMotion || "ask", (v) => { S.slowMotion = v; saveSettings(); }));
+    slow.append(
+      h(`<small style="color:var(--ink-2)">Une vidéo ralentie a moins d'images par seconde. Quand tu en ralentis une, Hikari peut calculer les images manquantes, une seule fois, et garder le résultat.</small>`),
+      sm,
+      line("Fondu entre les images", "En attendant (ou sans calcul), la vidéo passe en douceur d'une image à l'autre", toggle(S.slowBlend !== false, (v) => { S.slowBlend = v; saveSettings(); })),
+      h(`<div class="section-title" style="margin:0">Calculs</div>`));
+    const jobsBox = h(`<div id="set-jobs" class="jobs-list"></div>`);
+    slow.appendChild(jobsBox);
+    smoothList(jobsBox);
 
     const game = card("gamepad", "Mode jeu");
     game.append(
@@ -2075,7 +2198,8 @@
   (async () => {
     try {
       const s = await call("getState");
-      Object.assign(st, { presets: s.presets || [], settings: s.settings, monitors: s.monitors, library: s.library, playlists: s.playlists, paused: s.paused, cacheBytes: s.cacheBytes, version: s.version, update: s.update || null, tasteSignals: s.tasteSignals || 0, lockScreenError: s.lockScreenError || null });
+      Object.assign(st, { presets: s.presets || [], settings: s.settings, monitors: s.monitors, library: s.library, playlists: s.playlists, paused: s.paused, cacheBytes: s.cacheBytes, version: s.version, update: s.update || null, tasteSignals: s.tasteSignals || 0, lockScreenError: s.lockScreenError || null, smoothJobs: s.smoothJobs || [] });
+      renderJobs();
       // the language chosen in the settings also applies to the wallpaper pages (they share this storage)
       if (window.HikariI18n && s.settings && s.settings.language && s.settings.language !== HikariI18n.pref) { HikariI18n.set(s.settings.language); location.reload(); return; }
       const ju = s.update && s.update.justUpdated;
