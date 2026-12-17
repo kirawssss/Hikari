@@ -105,6 +105,74 @@
   const varLabel = (w) => { const v = (T[w.type]?.variants || []).find((x) => x.v === w.p?.variant); return v ? v.label : ""; };
   const layerName = (w) => w.name || typeName(w) + (varLabel(w) ? " · " + varLabel(w) : "");
 
+  // ---------------- groups ----------------
+  // Members of a group share w.g; w.gm holds the group's motion (the same object on each member) and w.gn its name.
+  const grouped = (w) => !!(w && w.g && R.eng.inGroup(w));
+  const membersOf = (gid) => list().filter((w) => w.g === gid);
+  /** Clicking a member picks the whole group (Alt + click picks it alone). */
+  const groupIds = (id) => { const w = byId(id); return grouped(w) ? membersOf(w.g).map((x) => x.id) : [id]; };
+  /** The group id when the selection is exactly one whole group. */
+  const selGroup = () => {
+    const s = selW();
+    if (s.length < 2 || !s[0].g) return null;
+    const gid = s[0].g;
+    return s.every((w) => w.g === gid) && membersOf(gid).length === s.length ? gid : null;
+  };
+  const MOTION = ["anim", "animSpeed", "beat", "parallax", "follow"];
+  function motionOf(w) {
+    const s = Object.assign({}, HW.STYLE_DEFAULTS, T[w.type]?.style || {}, w.s || {});
+    return { anim: s.anim || "none", animSpeed: s.animSpeed ?? 1, beat: s.beat || 0, parallax: s.parallax || 0, follow: s.follow !== false };
+  }
+  /** Leaving a group, a widget keeps the group's motion as its own. */
+  function dissolve(w) {
+    w.s = w.s || {};
+    for (const k of MOTION) if (w.gm && k in w.gm) w.s[k] = w.gm[k];
+    delete w.g; delete w.gm; delete w.gn;
+  }
+  /** A group left with a single widget is no group. */
+  function normGroups() {
+    const n = {};
+    for (const w of list()) if (w.g) n[w.g] = (n[w.g] || 0) + 1;
+    for (const w of list()) if (w.g && n[w.g] < 2) dissolve(w);
+  }
+  /** Copies (duplicate, paste, preset) form their own groups. */
+  function regid(ws) { const m = {}; for (const w of ws) if (w.g) w.g = m[w.g] ||= U.uid(); return ws; }
+
+  function groupSel() {
+    const ws = selW();
+    if (ws.length < 2) return toast("Sélectionne au moins deux widgets (Maj + clic)", "x");
+    snapshot();
+    const gid = U.uid();
+    // the group starts with the motion of the first member that has one
+    const lead = ws.find((w) => { const m = motionOf(w); return m.anim !== "none" || m.beat > 0 || m.parallax > 0; }) || ws[0];
+    const gm = motionOf(lead);
+    const names = new Set(list().filter((w) => w.g && !ws.includes(w)).map((w) => w.gn));
+    let n = 1; while (names.has(`Groupe ${n}`)) n++;
+    for (const w of ws) { w.g = gid; w.gm = clone(gm); w.gn = `Groupe ${n}`; }
+    // members side by side in the layer order, where the highest of them was
+    const L = list(), top = Math.max(...ws.map((w) => L.indexOf(w)));
+    const rest = L.filter((w) => w.g !== gid), at = L.slice(0, top + 1).filter((w) => w.g !== gid).length;
+    rest.splice(at, 0, ...L.filter((w) => w.g === gid));
+    L.splice(0, L.length, ...rest);
+    normGroups();
+    R.eng.setLayout(L, { noEnter: true });
+    E.sel = ws.map((w) => w.id);
+    afterBulk();
+    toast(`${ws.length} widgets accrochés ensemble`, "link");
+  }
+
+  function ungroupSel() {
+    const gid = selGroup() || (one() && one().g);
+    if (!gid) return;
+    snapshot();
+    const ms = membersOf(gid);
+    ms.forEach(dissolve);
+    R.eng.setLayout(list(), { noEnter: true });
+    E.sel = ms.map((w) => w.id);
+    afterBulk();
+    toast("Groupe défait", "minus");
+  }
+
   let histArmed = true, histTimer = 0;
   /** Call before every change. Groups quick successive edits (slider drags) into one undo step. */
   function snapshot(group) {
@@ -158,6 +226,7 @@
     snapshot();
     const ids = new Set(E.sel);
     R.eng.list.splice(0, R.eng.list.length, ...list().filter((w) => !ids.has(w.id)));
+    normGroups();
     ids.forEach((id) => R.eng.refresh(id));
     E.sel = [];
     renderLeft(); renderRight(); drawBoxes(); queueSave(); R.announce();
@@ -166,20 +235,21 @@
   function duplicateSel(offset = 0.025) {
     if (!E.sel.length) return;
     snapshot();
-    const ids = [];
-    for (const w of selW()) {
-      const c = clone(w); c.id = U.uid(); c.x = clamp(w.x + offset, 0, 1); c.y = clamp(w.y + offset, 0, 1); c.locked = false;
-      list().push(c); R.eng.refresh(c.id); ids.push(c.id);
-    }
-    select(ids); renderLeft(); queueSave(); R.announce();
+    const copies = regid(selW().map((w) => { const c = clone(w); c.id = U.uid(); c.x = clamp(w.x + offset, 0, 1); c.y = clamp(w.y + offset, 0, 1); c.locked = false; return c; }));
+    list().push(...copies);
+    normGroups();
+    R.eng.setLayout(list(), { noEnter: true });
+    select(copies.map((c) => c.id)); renderLeft(); queueSave(); R.announce();
   }
 
   function pasteClip() {
     if (!E.clip || !E.clip.length) return;
     snapshot();
-    const ids = [];
-    for (const w of E.clip) { const c = clone(w); c.id = U.uid(); c.x = clamp(c.x + 0.02, 0, 1); c.y = clamp(c.y + 0.02, 0, 1); list().push(c); R.eng.refresh(c.id); ids.push(c.id); }
-    select(ids); renderLeft(); queueSave(); R.announce();
+    const copies = regid(E.clip.map((w) => { const c = clone(w); c.id = U.uid(); c.x = clamp(c.x + 0.02, 0, 1); c.y = clamp(c.y + 0.02, 0, 1); return c; }));
+    list().push(...copies);
+    normGroups();
+    R.eng.setLayout(list(), { noEnter: true });
+    select(copies.map((c) => c.id)); renderLeft(); queueSave(); R.announce();
   }
 
   function moveOrder(w, how) {
@@ -205,6 +275,7 @@
     const W = R.area.clientWidth, H = R.area.clientHeight;
     box.innerHTML = "";
     if (E.test) return;
+    const wholeGroup = !!selGroup();
     for (const w of selW()) {
       const inst = R.eng.inst.get(w.id); if (!inst) continue;
       const [ax, ay] = HW.ANCHORS[w.anchor || "c"] || [0.5, 0.5];
@@ -220,7 +291,19 @@
         transform: `translate(${-ax * 100}%, ${-ay * 100}%) rotate(${w.rot || 0}deg)`, transformOrigin: `${ax * 100}% ${ay * 100}%`,
       });
       if (E.sel.length > 1) b.classList.add("multi");
+      if (wholeGroup) b.classList.add("ingrp");
       box.appendChild(b);
+    }
+    // a whole group: one outline around all its members
+    const gid = selGroup();
+    if (gid) {
+      const rs = E.sel.map(relRect).filter(Boolean);
+      if (rs.length) {
+        const l = Math.min(...rs.map((r) => r.l)), t = Math.min(...rs.map((r) => r.t)), r = Math.max(...rs.map((x) => x.r)), b = Math.max(...rs.map((x) => x.b));
+        const g = h(`<div class="ed-gbox"><div class="ed-tag">${ico("link")}${esc(byId(E.sel[0]).gn || "Groupe")}</div></div>`);
+        Object.assign(g.style, { left: l - 6 + "px", top: t - 6 + "px", width: r - l + 12 + "px", height: b - t + 12 + "px" });
+        box.appendChild(g);
+      }
     }
   }
   const widthKey = (w) => (typeof w.p?.w === "number" ? "w" : typeof w.p?.width === "number" && w.p.width > 0 ? "width" : typeof w.p?.size === "number" && w.type === "cover" ? "size" : null);
@@ -250,8 +333,9 @@
       }
       e.preventDefault();
       const id = wEl.dataset.id;
-      if (e.shiftKey || e.ctrlKey) { E.sel.includes(id) ? select(E.sel.filter((x) => x !== id)) : select([id], true); return; }
-      if (!E.sel.includes(id)) select([id]);
+      const ids = e.altKey ? [id] : groupIds(id);
+      if (e.shiftKey || e.ctrlKey) { E.sel.includes(id) ? select(E.sel.filter((x) => !ids.includes(x))) : select(ids, true); return; }
+      if (!E.sel.includes(id) || (e.altKey && E.sel.length > 1)) select(ids);
       const w = byId(id);
       if (!w || w.locked) return;
       startMove(e);
@@ -434,6 +518,7 @@
     if (mod && k === "y") { e.preventDefault(); redo(); return; }
     if (mod && k === "a") { e.preventDefault(); select(list().map((w) => w.id)); return; }
     if (mod && k === "d") { e.preventDefault(); duplicateSel(); return; }
+    if (mod && k === "g") { e.preventDefault(); e.shiftKey ? ungroupSel() : groupSel(); return; }
     if (mod && k === "c") { E.clip = clone(selW()); if (E.clip.length) toast("Copié", "check"); return; }
     if (mod && k === "v") { e.preventDefault(); pasteClip(); return; }
     if (mod && k === "s") { e.preventDefault(); flushSave(); toast("Enregistré", "check"); return; }
@@ -705,7 +790,19 @@
     box.appendChild(h(`<small class="ec-hint">Le premier de la liste passe devant les autres.</small>`));
     for (let i = L.length - 1; i >= 0; i--) {
       const w = L[i];
-      const r = h(`<div class="ec-layer ${E.sel.includes(w.id) ? "on" : ""} ${w.hidden ? "off" : ""}" data-id="${w.id}">
+      const inG = grouped(w);
+      // a group: one header above its members (they sit side by side in the order)
+      if (inG && (i === L.length - 1 || L[i + 1].g !== w.g)) {
+        const ms = membersOf(w.g), all = ms.every((m) => E.sel.includes(m.id)) && E.sel.length === ms.length;
+        const gh = h(`<div class="ec-layer grp ${all ? "on" : ""}" title="Clique pour choisir tout le groupe"><span class="ic">${ico("link")}</span><span class="nm">${esc(w.gn || "Groupe")} · ${ms.length}</span>
+          <button data-a="ungroup" title="Défaire le groupe">${ico("x")}</button></div>`);
+        gh.onclick = (e) => {
+          if (e.target.closest("[data-a]")) { select(ms.map((m) => m.id)); ungroupSel(); return; }
+          select(ms.map((m) => m.id), e.shiftKey || e.ctrlKey);
+        };
+        box.appendChild(gh);
+      }
+      const r = h(`<div class="ec-layer ${inG ? "in-grp" : ""} ${E.sel.includes(w.id) ? "on" : ""} ${w.hidden ? "off" : ""}" data-id="${w.id}">
         <span class="ic">${ico(T[w.type]?.icon || "sparkles")}</span><span class="nm">${esc(layerName(w))}</span>
         <button data-a="up" title="Monter">${ico("up")}</button><button data-a="down" title="Descendre">${ico("down")}</button>
         <button data-a="hide" title="${w.hidden ? "Afficher" : "Masquer"}" class="${w.hidden ? "act" : ""}">${ico(w.hidden ? "minus" : "sparkles")}</button>
@@ -728,7 +825,7 @@
       <div class="pa"><button data-a="replace" class="primary">Utiliser</button><button data-a="add">Ajouter</button><button data-a="to" title="Appliquer à d'autres fonds">${ico("open")}<span>Autres fonds…</span></button>${own ? `<button data-a="update" title="Remplacer ce preset par la mise en page actuelle">${ico("download")}</button><button data-a="del" title="Supprimer" class="danger">${ico("minus")}</button>` : ""}</div></div>`);
     c.onclick = async (e) => {
       const a = e.target.closest("[data-a]")?.dataset.a; if (!a) return;
-      const fresh = () => clone(p.widgets || []).map((w) => ({ ...w, id: U.uid() }));
+      const fresh = () => regid(clone(p.widgets || []).map((w) => ({ ...w, id: U.uid() })));
       if (a === "replace") { snapshot(); R.eng.setLayout(fresh(), { noEnter: false }); E.sel = []; afterBulk(); toast(`Preset « ${p.name} » appliqué`, "star"); }
       if (a === "add") { snapshot(); const add = fresh(); list().push(...add); R.eng.setLayout(list(), { noEnter: true }); select(add.map((w) => w.id)); afterBulk(); toast(`${add.length} widget(s) ajouté(s)`, "plus"); }
       if (a === "to") applyToOthers(p.widgets || [], p.name);
@@ -822,7 +919,12 @@
       E.lastInspect = "";
       return;
     }
-    if (sel.length > 1) { renderMulti(P, sel); E.lastInspect = ""; return; }
+    if (sel.length > 1) {
+      const gid = selGroup();
+      if (gid) renderGroup(P, sel, gid); else renderMulti(P, sel);
+      E.lastInspect = "";
+      return;
+    }
     const w = sel[0], d = T[w.type];
     const head = h(`<div class="ec-head"><span class="ic">${ico(d.icon)}</span><div><b>${esc(d.name)}</b><small>${esc(varLabel(w) || d.desc || "")}</small></div></div>`);
     const tabs = h(`<div class="ec-tabs small"></div>`);
@@ -909,6 +1011,12 @@
       add(sect("Lumière"));
       add(range("Halo lumineux", s.glow, 0, 2, 0.02, "pct", setS("glow")));
       if (s.glow > 0) add(color("Couleur du halo", s.glowColor, setS("glowColor"), true, "Accent"));
+      if (grouped(w)) {
+        // its motion is the group's: set it there, so all the members move exactly together
+        const note = h(`<div class="ec-note">Ce widget fait partie de « ${esc(w.gn || "Groupe")} » : il bouge avec le groupe (animation, basses, profondeur). Règle le mouvement sur le groupe.</div>`);
+        note.appendChild(btn("Régler le groupe", "link", () => select(membersOf(w.g).map((m) => m.id))));
+        add(sect("Mouvement"), note);
+      } else {
       add(sect("Animation en continu"));
       const AN = [["none", "Aucune", "minus"], ["float", "Flotter", "up"], ["sway", "Balancer", "wind"], ["pulse", "Pulser", "sparkles"], ["bounce", "Rebondir", "down"], ["breathe", "Respirer", "drop"], ["flicker", "Néon qui grésille", "power"], ["rainbow", "Arc-en-ciel", "sun"], ["glitch", "Glitch", "code"], ["spin", "Tourner", "reset"], ["wobble", "Gélatine", "wave"], ["hover3d", "Lévitation 3D", "star"]];
       add(cards(AN.map(([v, l, i]) => ({ v, label: l, icon: i })), s.anim, (v) => { setS("anim")(v); renderRight(); }, "anims"));
@@ -918,6 +1026,7 @@
       add(range("Danse sur les basses", s.beat, 0, 1, 0.01, (v) => (v ? Math.round(v * 100) + " %" : "Non"), setS("beat")));
       add(toggle("Accroché au fond d'écran", s.follow !== false, (v) => setS("follow")(v), "Bouge et zoome avec le fond quand il suit ta souris"));
       add(range("Profondeur (suit la souris)", s.parallax, 0, 1, 0.01, (v) => (v ? Math.round(v * 100) + " %" : "Non"), setS("parallax")));
+      }
       add(sect("Transformations"));
       add(range("Inclinaison 3D verticale", s.tiltX, -60, 60, 1, "deg", setS("tiltX")));
       add(range("Inclinaison 3D horizontale", s.tiltY, -60, 60, 1, "deg", setS("tiltY")));
@@ -987,6 +1096,57 @@
     }
   }
 
+  /** Inspector of one whole group: its name, its shared motion, its size and place. */
+  function renderGroup(P, sel, gid) {
+    const gm = Object.assign(motionOf(sel[0]), sel[0].gm || {});
+    const body = h(`<div class="ec-scroll"></div>`);
+    P.append(h(`<div class="ec-head"><span class="ic">${ico("link")}</span><div><b>${esc(sel[0].gn || "Groupe")}</b><small>${sel.length} widgets accrochés : ils bougent ensemble</small></div></div>`), body);
+    const add = (...els) => els.forEach((e) => e && body.appendChild(e));
+    const setGM = (k) => (v) => {
+      snapshot(true);
+      for (const w of sel) { w.gm = Object.assign({}, gm, w.gm || {}); w.gm[k] = v; }
+      gm[k] = v;
+      R.eng.restyleGroup(gid); queueSave(); R.announce();
+    };
+    add(text("Nom du groupe", sel[0].gn || "", (v) => { for (const w of sel) w.gn = v.trim() || "Groupe"; queueSave(); drawBoxes(); if (E.left === "layers") renderLeft(); }, "Groupe"));
+
+    add(sect("Mouvement commun"));
+    add(h(`<div class="ec-note">Appliqué au groupe entier, autour de son centre : chaque widget fait exactement le même mouvement, au même instant.</div>`));
+    const AN = [["none", "Aucune", "minus"], ["float", "Flotter", "up"], ["sway", "Balancer", "wind"], ["pulse", "Pulser", "sparkles"], ["bounce", "Rebondir", "down"], ["breathe", "Respirer", "drop"], ["flicker", "Néon qui grésille", "power"], ["rainbow", "Arc-en-ciel", "sun"], ["glitch", "Glitch", "code"], ["spin", "Tourner", "reset"], ["wobble", "Gélatine", "wave"], ["hover3d", "Lévitation 3D", "star"]];
+    add(cards(AN.map(([v, l, i]) => ({ v, label: l, icon: i })), gm.anim, (v) => { setGM("anim")(v); renderRight(); }, "anims"));
+    if (gm.anim !== "none") add(range("Vitesse de l'animation", gm.animSpeed, 0.2, 4, 0.05, "x", setGM("animSpeed")));
+    add(range("Danse sur les basses", gm.beat, 0, 1, 0.01, (v) => (v ? Math.round(v * 100) + " %" : "Non"), setGM("beat")));
+    add(toggle("Accroché au fond d'écran", gm.follow !== false, setGM("follow"), "Bouge et zoome avec le fond quand il suit ta souris"));
+    add(range("Profondeur (suit la souris)", gm.parallax, 0, 1, 0.01, (v) => (v ? Math.round(v * 100) + " %" : "Non"), setGM("parallax")));
+
+    // size and place of the whole group, around its centre
+    const W = R.area.clientWidth, H = R.area.clientHeight;
+    const rs = sel.map((w) => relRect(w.id)).filter(Boolean);
+    const box = rs.length ? { l: Math.min(...rs.map((r) => r.l)), t: Math.min(...rs.map((r) => r.t)), r: Math.max(...rs.map((r) => r.r)), b: Math.max(...rs.map((r) => r.b)) } : null;
+    add(sect("Taille et position"));
+    if (box) {
+      const px = (box.l + box.r) / 2 / W, py = (box.t + box.b) / 2 / H;
+      const base = sel.map((w) => ({ w, x: w.x, y: w.y, s: w.scale || 1 }));
+      let armed = true;
+      add(range("Taille du groupe", 1, 0.3, 3, 0.01, "x", (v) => {
+        if (armed) { snapshot(); armed = false; }
+        for (const b of base) { b.w.scale = +(b.s * v).toFixed(3); b.w.x = +(px + (b.x - px) * v).toFixed(4); b.w.y = +(py + (b.y - py) * v).toFixed(4); R.eng.restyle(b.w.id); }
+        R.eng.restyleGroup(gid); drawBoxes(); queueSave();
+      }));
+      const m = 0.03, bw = (box.r - box.l) / W, bh = (box.b - box.t) / H;
+      const place = (dx, dy) => () => { snapshot(); for (const w of sel) { w.x = +(w.x + dx).toFixed(4); w.y = +(w.y + dy).toFixed(4); R.eng.restyle(w.id); } R.eng.restyleGroup(gid); drawBoxes(); queueSave(); renderRight(); };
+      const al = h(`<div class="ec-line wrap"></div>`);
+      al.append(
+        btn("Gauche", null, place(m - box.l / W, 0)), btn("Centre", null, place(0.5 - bw / 2 - box.l / W, 0)), btn("Droite", null, place(1 - m - bw - box.l / W, 0)),
+        btn("Haut", null, place(0, m - box.t / H)), btn("Milieu", null, place(0, 0.5 - bh / 2 - box.t / H)), btn("Bas", null, place(0, 1 - m - bh - box.t / H)));
+      add(al);
+    }
+    add(h(`<small class="ec-hint">Glisse un widget du groupe pour déplacer tout le groupe. Alt + clic choisit un seul widget pour régler son contenu.</small>`));
+    const foot = h(`<div class="ec-foot"></div>`);
+    foot.append(btn("Dégrouper", "x", ungroupSel), btn("Dupliquer", "plus", () => duplicateSel()), btn("Supprimer", "minus", removeSel, "danger"));
+    P.appendChild(foot);
+  }
+
   function renderMulti(P, sel) {
     const body = h(`<div class="ec-scroll"></div>`);
     P.append(h(`<div class="ec-head"><span class="ic">${ico("open")}</span><div><b>${sel.length} widgets sélectionnés</b><small>Déplace-les ensemble ou aligne-les</small></div></div>`), body);
@@ -1006,7 +1166,8 @@
     body.append(sect("Alignement"), line1, line2, sect("Répartition"), dist);
     body.append(range("Taille de tous", 1, 0.3, 3, 0.01, "x", (() => { const base = sel.map((w) => w.scale || 1); let armed = true; return (v) => { if (armed) { snapshot(); armed = false; } sel.forEach((w, i) => { w.scale = +(base[i] * v).toFixed(3); R.eng.restyle(w.id); }); drawBoxes(); queueSave(); }; })()));
     const foot = h(`<div class="ec-foot"></div>`);
-    foot.append(btn("Dupliquer", "plus", () => duplicateSel()), btn("Coller le style", "download", () => { if (!E.styleClip) return toast("Copie d'abord le style d'un widget", "x"); snapshot(); sel.forEach((w) => { w.s = clone(E.styleClip); changed(w, "full"); }); }), btn("Supprimer", "minus", removeSel, "danger"));
+    body.prepend(h(`<div class="ec-note">Accroche-les en un groupe pour les déplacer, les agrandir et les animer comme un seul objet (Ctrl + G).</div>`));
+    foot.append(btn("Grouper", "link", groupSel, "primary"), btn("Dupliquer", "plus", () => duplicateSel()), btn("Coller le style", "download", () => { if (!E.styleClip) return toast("Copie d'abord le style d'un widget", "x"); snapshot(); sel.forEach((w) => { w.s = clone(E.styleClip); changed(w, "full"); }); }), btn("Supprimer", "minus", removeSel, "danger"));
     P.appendChild(foot);
   }
 })();

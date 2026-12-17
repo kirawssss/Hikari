@@ -78,6 +78,7 @@
     up: '<path d="M6 15l6-6 6 6"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     wave: '<path d="M2 12c2.5-5 4.5-5 7 0s4.5 5 7 0 4.5-5 6 0"/>',
+    link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4l-1.4 1.4"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.4-1.4"/>',
   };
   const ico = (n, cls = "") => `<svg class="wi ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n] || ""}</svg>`;
   HW.icons = IC;
@@ -1465,9 +1466,64 @@ hikari.on("media", (m) => {
       for (const [, i] of this.inst) this.unmount(i);
       this.inst.clear();
       this.list.forEach((w2, idx) => this.mount(w2, idx, opts.noEnter));
+      this.regroup();
       this.schedule();
       this.opt.onChange && this.opt.onChange();
     }
+
+    // ---------------- groups ----------------
+    // Widgets sharing w.g (two or more) live in one container that carries the group's motion (w.gm, the same on every
+    // member): followed wallpaper, depth, continuous animation and bass beat apply to the container, around the
+    // group's centre, so the members move as one piece, exactly together.
+    inGroup(w2) { if (!w2.g) return false; let n = 0; for (const x of this.list) if (x.g === w2.g && ++n > 1) return true; return false; }
+    groupMotion(gid) { const m = this.list.find((x) => x.g === gid); return Object.assign({ anim: "none", animSpeed: 1, beat: 0, parallax: 0, follow: true }, (m && m.gm) || {}); }
+    regroup() {
+      this.groups ||= new Map();
+      const live = new Set(this.list.filter((w2) => this.inGroup(w2)).map((w2) => w2.g));
+      for (const [gid, g] of this.groups) if (!live.has(gid)) { for (const el of [...g.box.children]) this.layer.appendChild(el); g.root.remove(); this.groups.delete(gid); }
+      for (const gid of live) {
+        if (this.groups.has(gid)) continue;
+        const root = document.createElement("div");
+        root.className = "wgroup"; root.dataset.g = gid;
+        root.innerHTML = `<div class="wgpar"><div class="wganim"><div class="wgbeat"></div></div></div>`;
+        const par = root.firstChild, anim = par.firstChild;
+        this.groups.set(gid, { id: gid, root, par, anim, box: anim.firstChild });
+        this.layer.appendChild(root);
+      }
+      for (const [, i] of this.inst) {
+        const g = i.w.g && this.groups.get(i.w.g);
+        const parent = g ? g.box : this.layer;
+        if (i.el.parentNode !== parent) parent.appendChild(i.el);
+        // a widget that just joined or left a group: its own motion is switched off or back on
+        const grouped = !!g;
+        if (i.grouped !== grouped) { i.grouped = grouped; this.applyStyle(i); i.par.style.transform = ""; i.parTf = ""; }
+      }
+      for (const [, g] of this.groups) this.styleGroup(g);
+      this.restack();
+    }
+    styleGroup(g) {
+      const m = (g.m = this.groupMotion(g.id));
+      g.anim.className = "wganim" + (m.anim && m.anim !== "none" ? " a-" + m.anim : "");
+      g.anim.style.setProperty("--as", (1 / Math.max(0.1, num(m.animSpeed, 1))).toFixed(3));
+      this.groupPivot(g);
+    }
+    /** Centre of the members' boxes, in layer pixels: the group scales, sways and spins around it. */
+    groupPivot(g) {
+      let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+      for (const [, i] of this.inst) {
+        if (i.w.g !== g.id || i.w.hidden) continue;
+        const el = i.el, w = el.offsetWidth, h = el.offsetHeight;
+        const [ax, ay] = ANCH[i.w.anchor || "c"] || ANCH.c;
+        const x = el.offsetLeft - ax * w, y = el.offsetTop - ay * h;
+        l = Math.min(l, x); t = Math.min(t, y); r = Math.max(r, x + w); b = Math.max(b, y + h);
+      }
+      if (l === Infinity) return;
+      const o = `${((l + r) / 2).toFixed(1)}px ${((t + b) / 2).toFixed(1)}px`;
+      if (o !== g.origin) { g.origin = o; g.anim.style.transformOrigin = o; g.box.style.transformOrigin = o; }
+      g.pivotAt = performance.now();
+    }
+    /** Where a widget's motion settings come from: its group's when it has one. */
+    motionOf(i) { return i.grouped ? this.groupMotion(i.w.g) : i.s; }
 
     /** Re-draw one widget after its settings changed (no entrance animation). */
     refresh(id) {
@@ -1477,11 +1533,16 @@ hikari.on("media", (m) => {
       if (idx < 0) { this.inst.delete(id); this.schedule(); return; }
       const w2 = this.list[idx];
       this.mount(w2, idx, true, old && old.el);
+      this.regroup();
       this.schedule();
       this.opt.onChange && this.opt.onChange();
     }
 
-    restack() { this.list.forEach((w2, i) => { const it = this.inst.get(w2.id); if (it) it.el.style.zIndex = String(i + 1); }); }
+    restack() {
+      this.list.forEach((w2, i) => { const it = this.inst.get(w2.id); if (it) it.el.style.zIndex = String(i + 1); });
+      // a group sits at the height of its highest member
+      if (this.groups) for (const [gid, g] of this.groups) g.root.style.zIndex = String(this.list.reduce((m, w2, i) => (w2.g === gid ? i + 1 : m), 0));
+    }
 
     mount(w2, idx, noEnter, replace) {
       const d = T[w2.type];
@@ -1520,7 +1581,8 @@ hikari.on("media", (m) => {
       el.classList.toggle("hidden", !!w2.hidden);
       el.classList.toggle("locked", !!w2.locked);
       el.classList.toggle("inter", !!d.interactive && s.interactive !== false);
-      inst.anim.className = "wanim" + (s.anim && s.anim !== "none" ? " a-" + s.anim : "");
+      inst.grouped = this.inGroup(w2) && !!(this.groups && this.groups.has(w2.g));
+      inst.anim.className = "wanim" + (!inst.grouped && s.anim && s.anim !== "none" ? " a-" + s.anim : "");
       inst.anim.style.setProperty("--as", (1 / Math.max(0.1, num(s.animSpeed, 1))).toFixed(3));
       const v = w2.p.variant || (d.variants[0] || {}).v || "";
       b.className = `wbody bg-${s.bg} t-${w2.type} v-${v}${s.color2 ? " tgrad" : ""}${s.upper ? " up" : ""}${s.italic ? " it" : ""}`;
@@ -1556,7 +1618,13 @@ hikari.on("media", (m) => {
       inst.styleEl.textContent = !css ? "" : css.includes("{") ? css.replace(/&/g, `#w-${w2.id} .wbody`) : `#w-${w2.id} .wbody { ${css} }`;
     }
 
-    restyle(id) { const i = this.inst.get(id); if (i) { this.applyStyle(i); if (i.def.styleChanged) i.def.styleChanged(i); } }
+    restyle(id) {
+      const i = this.inst.get(id);
+      if (i) { this.applyStyle(i); if (i.def.styleChanged) i.def.styleChanged(i); }
+      if (i && i.grouped && this.groups.get(i.w.g)) this.styleGroup(this.groups.get(i.w.g));
+    }
+    /** The group's motion changed (w.gm on its members). */
+    restyleGroup(gid) { const g = this.groups && this.groups.get(gid); if (g) this.styleGroup(g); }
 
     // ---------------- needs ----------------
     feeds() {
@@ -1569,11 +1637,11 @@ hikari.on("media", (m) => {
       }
       return [...f];
     }
-    needsAudio() { for (const [, i] of this.inst) if (!i.w.hidden && ((i.def.audio && i.def.audio(i.w.p)) || num(i.s.beat) > 0)) return true; return false; }
-    needsMouse() { for (const [, i] of this.inst) if (!i.w.hidden && num(i.s.parallax) > 0) return true; return false; }
+    needsAudio() { for (const [, i] of this.inst) if (!i.w.hidden && ((i.def.audio && i.def.audio(i.w.p)) || num(this.motionOf(i).beat) > 0)) return true; return false; }
+    needsMouse() { for (const [, i] of this.inst) if (!i.w.hidden && num(this.motionOf(i).parallax) > 0) return true; return false; }
     wantsFrame() {
       if (this.paused) return false;
-      for (const [, i] of this.inst) if (!i.w.hidden && ((i.def.frame && i.def.frame(i.w.p)) || num(i.s.beat) > 0 || num(i.s.parallax) > 0)) return true;
+      for (const [, i] of this.inst) { const m = this.motionOf(i); if (!i.w.hidden && ((i.def.frame && i.def.frame(i.w.p)) || num(m.beat) > 0 || num(m.parallax) > 0)) return true; }
       return false;
     }
 
@@ -1604,11 +1672,31 @@ hikari.on("media", (m) => {
     // ---------------- per-frame work (called by the renderer loop) ----------------
     frame(dt) {
       this.audio.sb += (this.audio.bass - this.audio.sb) * Math.min(1, dt * 12);
+      const bg = this.bg;
+      if (this.groups) for (const [, g] of this.groups) {
+        // the whole group: same wallpaper motion, same depth, same beat, so its members never drift apart
+        const m = g.m || this.groupMotion(g.id);
+        let tf = "";
+        if (bg && m.follow !== false && (Math.abs(bg.s - 1) > 1e-4 || bg.tx || bg.ty)) tf = `translate3d(${bg.tx.toFixed(2)}px, ${bg.ty.toFixed(2)}px, 0) scale(${bg.s.toFixed(4)})`;
+        if (num(m.parallax) > 0) {
+          const k = num(m.parallax) * 60 * this.u;
+          tf = `translate3d(${((this.mouse.x - 0.5) * -k).toFixed(2)}px, ${((this.mouse.y - 0.5) * -k * 0.7).toFixed(2)}px, 0) ` + tf;
+        }
+        if (tf !== g.parTf) { g.par.style.transform = tf; g.parTf = tf; }
+        const beat = num(m.beat) > 0 ? `scale(${(1 + this.audio.sb * num(m.beat) * 0.25).toFixed(4)})` : "";
+        if (beat !== g.beatTf) { g.box.style.transform = beat; g.beatTf = beat; }
+        // members whose content changes size (lyrics, titles) move the centre a little: follow it now and then
+        if (performance.now() - (g.pivotAt || 0) > 1000) this.groupPivot(g);
+      }
       for (const [, i] of this.inst) {
         if (i.w.hidden) continue;
         const s = i.s;
         let tf = "";
-        const bg = this.bg;
+        if (i.grouped) {
+          if (i.parTf) { i.par.style.transform = ""; i.parTf = ""; }
+          if (i.def.onFrame && (!i.def.frame || i.def.frame(i.w.p))) { try { i.def.onFrame(i, dt); } catch (e) { console.error(e); } }
+          continue;
+        }
         if (bg && s.follow !== false && (Math.abs(bg.s - 1) > 1e-4 || bg.tx || bg.ty)) {
           // same motion as the wallpaper under the widget anchor point
           const W = this.lw ?? this.layer.clientWidth, H = this.lh ?? this.layer.clientHeight;
