@@ -67,6 +67,13 @@ public sealed class CatalogEntry
 public sealed class AppSettings
 {
     public int FpsLimit { get; set; } = 60;
+    /// <summary>Volume of every wallpaper, on top of each one's own volume (0..1).</summary>
+    public double MasterVolume { get; set; } = 1;
+    /// <summary>All wallpapers silent, whatever their own volume.</summary>
+    public bool MuteAll { get; set; }
+    /// <summary>Largest download, by the short side of the picture: 720, 1080, 1440, 2160 (4K), 0 = the size of the biggest screen,
+    /// -1 = the biggest file the site has. Only sites that offer several sizes can follow it.</summary>
+    public int DownloadQuality { get; set; } = 2160;
     public bool GameMode { get; set; } = true;
     public bool PauseAllMonitors { get; set; } = true;
     public bool StartWithWindows { get; set; }

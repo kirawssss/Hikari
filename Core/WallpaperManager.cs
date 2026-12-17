@@ -230,8 +230,26 @@ public sealed class WallpaperManager : IDisposable
             ["widgets"] = Widgets.LayoutFor(item),
             ["fps"] = Settings.FpsLimit,
             ["renderScale"] = Settings.RenderScale,
+            ["master"] = MasterVolume(),
         };
         return msg.ToJsonString();
+    }
+
+    private double MasterVolume() => Settings.MuteAll ? 0 : Math.Clamp(Settings.MasterVolume, 0, 1);
+
+    /// <summary>Sends the general volume to every screen at once.</summary>
+    public void PushMaster()
+    {
+        var msg = $"{{\"t\":\"master\",\"volume\":{MasterVolume().ToString(System.Globalization.CultureInfo.InvariantCulture)}}}";
+        foreach (var w in _windows.Values) w.Post(msg);
+    }
+
+    public void SetMuteAll(bool mute)
+    {
+        Settings.MuteAll = mute;
+        SaveSettings();
+        PushMaster();
+        StateChanged?.Invoke();
     }
 
     // ---------------- public API (used by the UI bridge and the tray) ----------------
@@ -371,6 +389,7 @@ public sealed class WallpaperManager : IDisposable
     {
         s.Monitors = Settings.Monitors;
         s.FirstRunDone = true;
+        bool masterChanged = s.MuteAll != Settings.MuteAll || Math.Abs(s.MasterVolume - Settings.MasterVolume) > 0.0001;
         bool fpsChanged = s.FpsLimit != Settings.FpsLimit || Math.Abs(s.RenderScale - Settings.RenderScale) > 0.001;
         bool startupChanged = s.StartWithWindows != Settings.StartWithWindows;
         Lang.Setting = s.Language ?? "auto";
@@ -382,6 +401,7 @@ public sealed class WallpaperManager : IDisposable
             foreach (var w in _windows.Values) w.Post(msg);
         }
         if (startupChanged) Startup.Set(s.StartWithWindows);
+        if (masterChanged) PushMaster();
         if (!s.GameMode && _gamePaused.Count > 0) { _gamePaused.Clear(); _ = ApplyPauseAsync(); }
         _hotkeys?.Enable(s.Hotkeys);
         if (!s.PauseOnBattery && _batteryPaused) { _batteryPaused = false; _ = ApplyPauseAsync(); }

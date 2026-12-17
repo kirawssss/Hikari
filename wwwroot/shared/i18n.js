@@ -221,6 +221,11 @@
     "Reculer": "Send backward", "Tout derrière": "Send to back", "Nom du calque": "Layer name", "Empêche de le déplacer par erreur": "Prevents moving it by mistake",
     "Cliquable sur le bureau": "Clickable on the desktop", "Désactive-le si le widget gêne tes icônes": "Turn it off if the widget gets in the way of your icons",
     "{0:d} widgets sélectionnés": "{0} widgets selected",
+    // 1.4.5
+    "Vitesse des animations": "Animation speed", "Mouvement": "Motion", "Aux vitesses extrêmes, le son de la vidéo est coupé. Le volume général et « Couper le son » sont dans les réglages.": "At extreme speeds the video's sound is cut. The general volume and “Mute” are in the settings.",
+    "Son et téléchargements": "Sound and downloads", "Volume général des fonds": "Wallpaper volume", "Couper le son de tous les fonds": "Mute all wallpapers", "Aussi dans le menu de l'icône près de l'horloge": "Also in the menu of the icon near the clock",
+    "Qualité des téléchargements": "Download quality", "Mon écran": "My screen", "Maximum": "Maximum",
+    "La plus grande taille que Hikari télécharge, quand le site en propose plusieurs (Pexels, Pixabay, MotionBGs, LiveWallpapers4Free). « Mon écran » prend la taille de ton plus grand écran, « Maximum » le plus gros fichier disponible (jusqu'à 8K). Les autres sites n'ont qu'une taille.": "The largest size Hikari downloads, when the site offers several (Pexels, Pixabay, MotionBGs, LiveWallpapers4Free). “My screen” uses the size of your biggest screen, “Maximum” the biggest file there is (up to 8K). The other sites have only one size.",
     // 1.4.2
     "Annuler": "Undo", "Fond précédent remis": "Previous wallpaper restored", "Fond précédent remis, le nouveau est retiré": "Previous wallpaper restored, the new one removed",
     "Appliqué sur {0}": "Applied to {0}", "Plus comme ça": "More like this", "Pas pour moi": "Not for me", "Compris : moins de fonds comme celui-ci": "Got it: fewer wallpapers like this one",

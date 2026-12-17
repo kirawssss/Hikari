@@ -9,6 +9,9 @@
   // On the desktop the page gets no real mouse input (it sits behind the icons): clicks come from Hikari's mouse hook
   // and are matched with elementFromPoint, which only sees elements that take pointer events.
   if (!PREVIEW && !STUDIO) document.body.classList.add("desk");
+  // general volume of every wallpaper (Réglages, or "Couper le son" near the clock), sent by Hikari
+  let master = 1;
+  const speedOf = () => Math.max(0.1, Math.min(10, +S.speed || 1));
 
   const DEFAULTS = {
     fit: "auto", posX: 50, posY: 50, speed: 1, volume: 0,
@@ -209,8 +212,8 @@
       setBackdrop(fit === "blur", filters.join(" "));
     }
     if (layer.video) {
-      layer.video.playbackRate = Math.max(0.1, Math.min(4, S.speed || 1));
-      const vol = Math.max(0, Math.min(1, S.volume || 0));
+      layer.video.playbackRate = speedOf();
+      const vol = Math.max(0, Math.min(1, (S.volume || 0) * master));
       layer.video.muted = vol === 0 || PREVIEW;
       layer.video.volume = vol;
     }
@@ -295,7 +298,9 @@
     lastTick = now;
     engine.mouse.x = mouse.x; engine.mouse.y = mouse.y;
     if (!layer) { engine.bg = null; engine.frame(dt); return; }
-    clock += dt * (layer.type === "shader" ? (S.speed || 1) : 1);
+    // the wallpaper's speed (0.1× to 10×) drives everything that moves in it: shader time, slow zoom, effects
+    const sp = layer.type === "html" ? 1 : speedOf();
+    clock += dt * sp;
 
     // ease mouse & audio
     mouse.x += (mouse.tx - mouse.x) * Math.min(1, dt * 4);
@@ -332,7 +337,7 @@
     if (layer.shader) {
       layer.shader.render(clock, mouse, a, (S.hue || 0) * Math.PI / 180, S.intensity ?? 1);
     }
-    effects.frame(dt, mouse, { bass: audio.sb, mid: audio.mid, high: audio.high }, S.parallax || 0);
+    effects.frame(dt * (layer && layer.type !== "html" ? speedOf() : 1), mouse, { bass: audio.sb, mid: audio.mid, high: audio.high }, S.parallax || 0);
     viz.frame(audio.b);
   }
 
@@ -361,6 +366,7 @@
       case "load":
         if (m.fps !== undefined) fps = m.fps;
         if (m.renderScale) renderScale = m.renderScale;
+        if (m.master !== undefined) master = Math.max(0, Math.min(1, +m.master));
         load(m.item, m.settings);
         engine.setLayout(Array.isArray(m.widgets) ? m.widgets : []);
         announceNeeds();
@@ -391,6 +397,10 @@
       case "settings":
         S = Object.assign({}, DEFAULTS, m.settings || {});
         applySettings();
+        break;
+      case "master":
+        master = Math.max(0, Math.min(1, +m.volume));
+        if (layer && layer.video) { const vol = Math.max(0, Math.min(1, (S.volume || 0) * master)); layer.video.muted = vol === 0 || PREVIEW; layer.video.volume = vol; }
         break;
       case "fps":
         fps = m.fps; if (m.renderScale) { renderScale = m.renderScale; size(); }

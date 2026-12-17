@@ -217,6 +217,22 @@
     return el;
   }
 
+  // Speed from 0.1× to 10×: the slider is logarithmic, so 1× sits in the middle and both ends get the same room;
+  // the chips jump straight to the usual values.
+  function speedRange(label, value, onInput) {
+    const toT = (v) => Math.log(Math.max(0.1, Math.min(10, v || 1)) / 0.1) / Math.log(100);
+    const toV = (t) => { const v = 0.1 * Math.pow(100, t); return v < 1 ? Math.round(v * 100) / 100 : Math.round(v * 10) / 10; };
+    const fmt = (v) => "×" + String(v).replace(".", ",");
+    const el = h(`<div class="range speed"><label>${esc(label)}</label><output></output><input type="range" min="0" max="1000" step="1" aria-label="${esc(label)}">
+      <div class="speed-chips">${[0.1, 0.25, 0.5, 1, 2, 5, 10].map((v) => `<button class="chip" data-v="${v}">${fmt(v)}</button>`).join("")}</div></div>`);
+    const inp = $("input", el), out = $("output", el);
+    const paint = (v) => { inp.style.setProperty("--p", inp.value / 10 + "%"); out.textContent = fmt(v); $$(".chip", el).forEach((c) => c.classList.toggle("on", +c.dataset.v === v)); };
+    inp.value = Math.round(toT(value) * 1000); paint(toV(inp.value / 1000));
+    inp.addEventListener("input", () => { const v = toV(inp.value / 1000); paint(v); onInput(v); });
+    $$(".chip", el).forEach((c) => c.onclick = () => { const v = +c.dataset.v; inp.value = Math.round(toT(v) * 1000); paint(v); onInput(v); });
+    return el;
+  }
+
   // ======================================================================
   // shell: titlebar, nav, sidebar "now playing"
   // ======================================================================
@@ -1394,8 +1410,10 @@
           range("Position horizontale", S.posX, 0, 100, 1, (v) => v + " %", set("posX")),
           range("Position verticale", S.posY, 0, 100, 1, (v) => v + " %", set("posY")));
       }
-      if (it.type === "video") add(title("Lecture"), range("Vitesse", S.speed, 0.25, 2, 0.05, x, set("speed")), range("Son de la vidéo", S.volume, 0, 1, 0.01, (v) => (v === 0 ? "Muet" : pct(v)), set("volume")));
-      if (it.type === "shader") add(title("Shader"), range("Vitesse d'animation", S.speed, 0.1, 3, 0.05, x, set("speed")), range("Intensité", S.intensity, 0.3, 1.6, 0.01, pct, set("intensity")));
+      if (it.type === "video") add(title("Lecture"), speedRange("Vitesse", S.speed, set("speed")), range("Son de la vidéo", S.volume, 0, 1, 0.01, (v) => (v === 0 ? "Muet" : pct(v)), set("volume")),
+        h(`<small class="hint" style="color:var(--ink-2);margin-top:-4px">Aux vitesses extrêmes, le son de la vidéo est coupé. Le volume général et « Couper le son » sont dans les réglages.</small>`));
+      if (it.type === "image") add(title("Mouvement"), speedRange("Vitesse des animations", S.speed, set("speed")));
+      if (it.type === "shader") add(title("Shader"), speedRange("Vitesse d'animation", S.speed, set("speed")), range("Intensité", S.intensity, 0.3, 1.6, 0.01, pct, set("intensity")));
       add(title("Couleurs"),
         range("Luminosité", S.brightness, 0.3, 1.6, 0.01, pct, set("brightness")),
         range("Saturation", S.saturation, 0, 2, 0.01, pct, set("saturation")),
@@ -1679,6 +1697,17 @@
     perf.append(h(`<div class="section-title" style="margin:0">Images par seconde maximum</div>`), fpsW,
       range("Résolution des shaders", S.renderScale, 0.4, 1, 0.05, (v) => Math.round(v * 100) + " %", (v) => { S.renderScale = v; saveSettings(); }),
       h(`<small style="color:var(--ink-3)">Les vidéos utilisent le décodage matériel de ta carte graphique. Les shaders et effets respectent la limite de FPS. Une animation fixe (vidéo sans effet) ne consomme presque rien.</small>`));
+
+    const snd = card("music", "Son et téléchargements");
+    const mute = toggle(!!S.muteAll, (v) => { S.muteAll = v; saveSettings(); });
+    snd.append(
+      range("Volume général des fonds", S.masterVolume ?? 1, 0, 1, 0.01, (v) => (v === 0 ? "Muet" : Math.round(v * 100) + " %"), (v) => { S.masterVolume = v; saveSettings(); }),
+      line("Couper le son de tous les fonds", "Aussi dans le menu de l'icône près de l'horloge", mute),
+      h(`<div class="section-title" style="margin:0">Qualité des téléchargements</div>`));
+    const q = h(`<div class="glass pill" style="padding:4px;display:inline-flex;align-self:flex-start;flex-wrap:wrap"></div>`);
+    q.appendChild(seg([{ v: "0", label: "Mon écran" }, { v: "720", label: "720p" }, { v: "1080", label: "1080p" }, { v: "1440", label: "1440p" }, { v: "2160", label: "4K" }, { v: "-1", label: "Maximum" }],
+      String(S.downloadQuality ?? 2160), (v) => { S.downloadQuality = +v; saveSettings(); resetDiscover(); }));
+    snd.append(q, h(`<small style="color:var(--ink-3)">La plus grande taille que Hikari télécharge, quand le site en propose plusieurs (Pexels, Pixabay, MotionBGs, LiveWallpapers4Free). « Mon écran » prend la taille de ton plus grand écran, « Maximum » le plus gros fichier disponible (jusqu'à 8K). Les autres sites n'ont qu'une taille.</small>`));
 
     const game = card("gamepad", "Mode jeu");
     game.append(

@@ -19,7 +19,7 @@ public sealed class App : Application
     private EventWaitHandle? _showSignal;
     private WallpaperManager? _mgr;
     private Forms.NotifyIcon? _tray;
-    private Forms.ToolStripMenuItem? _pauseItem, _updateItem;
+    private Forms.ToolStripMenuItem? _pauseItem, _updateItem, _muteItem;
     private MainWindow? _window;
 
     [STAThread]
@@ -116,6 +116,8 @@ public sealed class App : Application
         _pauseItem = new Forms.ToolStripMenuItem(Lang.T("Mettre en pause", "Pause"), null, (_, _) => _mgr!.SetManualPause(!_mgr.ManualPause));
         menu.Items.Add(_pauseItem);
         menu.Items.Add(Lang.T("Fond suivant", "Next wallpaper"), null, (_, _) => _mgr!.Next());
+        _muteItem = new Forms.ToolStripMenuItem(Lang.T("Couper le son des fonds", "Mute wallpapers"), null, (_, _) => _mgr!.SetMuteAll(!_mgr.Settings.MuteAll));
+        menu.Items.Add(_muteItem);
         menu.Items.Add(Lang.T("Éditer les widgets sur cet écran", "Edit widgets on this screen"), null, (_, _) => _ = _mgr!.BeginDesktopEditAsync(null));
         // works even when the window cannot show anything
         _updateItem = new Forms.ToolStripMenuItem("", null, async (_, _) =>
@@ -149,6 +151,7 @@ public sealed class App : Application
     {
         if (_pauseItem != null && _mgr != null)
             _pauseItem.Text = _mgr.ManualPause ? Lang.T("Reprendre", "Resume") : Lang.T("Mettre en pause", "Pause");
+        if (_muteItem != null && _mgr != null) _muteItem.Checked = _mgr.Settings.MuteAll;
         if (_updateItem != null && _mgr != null)
         {
             var u = _mgr.Updater;

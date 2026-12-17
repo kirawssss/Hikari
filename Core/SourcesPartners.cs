@@ -104,11 +104,14 @@ public sealed partial class Sources
             var files = Rx.Matches(html, "<a[^>]+href=\"(https://livewallpapers4free\\.com/download/\\d+/)\"[^>]*>([\\s\\S]{0,200}?)</a>")
                 .Select(m => (Url: m.Groups[1].Value, Label: Rx.Replace(m.Groups[2].Value, "<[^>]+>", " ").ToLowerInvariant())).ToList();
             if (files.Count == 0) continue;
-            var pick = files.FirstOrDefault(f => f.Label.Contains("4k"));
-            int w = 3840, h = 2160;
-            if (pick.Url == null) { pick = files.FirstOrDefault(f => f.Label.Contains("2k")); w = 2560; h = 1440; }
-            if (pick.Url == null) { pick = files.FirstOrDefault(f => f.Label.Contains("hd")); w = 1920; h = 1080; }
-            if (pick.Url == null) { pick = files[0]; w = 1920; h = 1080; }
+            // the biggest file within the user's limit (Réglages), else the smallest there is
+            var sizes = new[] { ("8k", 7680, 4320), ("4k", 3840, 2160), ("2k", 2560, 1440), ("hd", 1920, 1080) };
+            var offered = sizes.Select(s => (File: files.FirstOrDefault(f => f.Label.Contains(s.Item1)), W: s.Item2, H: s.Item3)).Where(x => x.File.Url != null).ToList();
+            int limit = QualityLimit();
+            var choice = offered.FirstOrDefault(x => x.H <= limit + 8);
+            if (choice.File.Url == null && offered.Count > 0) choice = offered[^1];
+            var pick = choice.File.Url != null ? choice.File : files[0];
+            int w = choice.File.Url != null ? choice.W : 1920, h = choice.File.Url != null ? choice.H : 1080;
             if (Rx.IsMatch(pick.Label, "vertical|phone|mobile|portrait")) (w, h) = (h, w);
             string? thumb = null;
             if (p.TryGetProperty("yoast_head_json", out var y) && y.TryGetProperty("og_image", out var og) && og.ValueKind == JsonValueKind.Array && og.GetArrayLength() > 0)

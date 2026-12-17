@@ -182,7 +182,8 @@ public sealed partial class Sources
             var img = System.Text.RegularExpressions.Regex.Match(body, "src=(/i/c/[^ >]+/media/(\\d+)/([^/ >]+?)(?:\\.\\d+x\\d+)?\\.(?:jpg|png|webp))");
             if (!img.Success) continue;
             string id = img.Groups[2].Value, name = img.Groups[3].Value;
-            bool is4k = System.Text.RegularExpressions.Regex.IsMatch(body, "class=frm>\\s*4K");
+            // the 4K file only when the user's limit allows it, the HD one otherwise
+            bool is4k = System.Text.RegularExpressions.Regex.IsMatch(body, "class=frm>\\s*4K") && QualityLimit() >= 2160;
             var thumb = MotionBgsHost + (mobile ? img.Groups[1].Value : System.Text.RegularExpressions.Regex.Replace(img.Groups[1].Value, "^/i/c/\\d+x\\d+/", "/i/c/546x308/"));
             res.Items.Add(new RemoteItem
             {
@@ -349,7 +350,9 @@ public sealed partial class Sources
             }
             if (item.Variants.Count == 0) continue;
             item.Preview = item.Variants.OrderBy(x => Math.Min(x.w, x.h)).First().url;
-            item.Url = PickVariant(item.Variants);
+            var pv = PickVariant(item.Variants);
+            item.Url = pv.url;
+            if (pv.w > 0) { item.Width = pv.w; item.Height = pv.h; }
             res.Items.Add(item);
         }
         res.HasMore = doc.RootElement.TryGetProperty("next_page", out var np) && np.ValueKind == JsonValueKind.String;
@@ -394,7 +397,9 @@ public sealed partial class Sources
             if (orientation == "portrait" && !portrait) continue;
             if (orientation != "portrait" && portrait) continue;
             item.Preview = item.Variants.OrderBy(x => x.w * x.h).First().url;
-            item.Url = PickVariant(item.Variants);
+            var pick = PickVariant(item.Variants);
+            item.Url = pick.url;
+            if (pick.w > 0) { item.Width = pick.w; item.Height = pick.h; }
             res.Items.Add(item);
         }
         int total = doc.RootElement.GetProperty("totalHits").GetInt32();
@@ -457,15 +462,23 @@ public sealed partial class Sources
         return await JsonDocument.ParseAsync(s, cancellationToken: ct);
     }
 
-    /// <summary>Best file for a desktop: closest to 1080p/1440p short side, capped at 4K to keep the cache sane.</summary>
-    private static string PickVariant(List<(int w, int h, string url)> v)
+    /// <summary>The largest short side the user wants for downloads (Réglages > Qualité des téléchargements).</summary>
+    internal int QualityLimit()
+    {
+        var q = _settings().DownloadQuality;
+        if (q < 0) return int.MaxValue;
+        if (q == 0) return System.Windows.Forms.Screen.AllScreens.Select(s => Math.Min(s.Bounds.Width, s.Bounds.Height)).DefaultIfEmpty(1080).Max();
+        return q;
+    }
+
+    /// <summary>The biggest file within the user's limit; when every file is bigger, the smallest one.</summary>
+    private (int w, int h, string url) PickVariant(List<(int w, int h, string url)> v)
     {
         var withSize = v.Where(x => x.w > 0 && x.h > 0).ToList();
-        if (withSize.Count == 0) return v[0].url;
-        var good = withSize.Where(x => Math.Min(x.w, x.h) >= 1080 && Math.Min(x.w, x.h) <= 1440).OrderBy(x => x.w * x.h).FirstOrDefault();
-        if (good.url != null) return good.url;
-        var upTo4k = withSize.Where(x => Math.Min(x.w, x.h) <= 2160).OrderByDescending(x => x.w * x.h).FirstOrDefault();
-        return upTo4k.url ?? withSize.OrderBy(x => x.w * x.h).First().url;
+        if (withSize.Count == 0) return v[0];
+        int limit = QualityLimit();
+        var fit = withSize.Where(x => Math.Min(x.w, x.h) <= limit + 8).OrderByDescending(x => x.w * x.h).FirstOrDefault();
+        return fit.url != null ? fit : withSize.OrderBy(x => x.w * x.h).First();
     }
 
     private static string? TitleFromSlug(string? page)

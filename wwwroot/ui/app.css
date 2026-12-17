@@ -515,3 +515,7 @@ body.ui-frozen *, body.ui-frozen *::before, body.ui-frozen *::after { animation-
 .big-list .u .ico { width: 16px; height: 16px; }
 .nav-item .newdot { width: 7px; height: 7px; border-radius: 50%; background: #f0abfc; box-shadow: 0 0 10px #e879f9; margin-left: auto; }
 .nav-item .count + .newdot { margin-left: 8px; }
+
+/* speed from 0.1x to 10x */
+.range.speed .speed-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.range.speed .speed-chips .chip { padding: 3px 9px; font-size: 11.5px; }
