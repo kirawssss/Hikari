@@ -81,6 +81,8 @@ public sealed class AppSettings
     /// <summary>Look for a new release on GitHub about once a day.</summary>
     public bool AutoUpdate { get; set; } = true;
     public bool AnimeNsfwFilter { get; set; } = true;
+    /// <summary>auto (language of Windows) | fr | en</summary>
+    public string Language { get; set; } = "auto";
     public List<string> CatalogUrls { get; set; } = new();
     public Dictionary<string, MonitorAssignment> Monitors { get; set; } = new();
     public bool FirstRunDone { get; set; }

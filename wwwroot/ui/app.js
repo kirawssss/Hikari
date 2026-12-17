@@ -1392,6 +1392,7 @@
     const sys = card("settings", "Système");
     sys.append(
       line("Lancer avec Windows", "Hikari démarre discrètement près de l'horloge", toggle(S.startWithWindows, (v) => { S.startWithWindows = v; saveSettings(); })),
+      line("Langue", "Langue de l'interface (redémarre la fenêtre)", seg([{ v: "auto", label: "Auto" }, { v: "fr", label: "Français" }, { v: "en", label: "English" }], (window.HikariI18n && HikariI18n.pref) || "auto", (v) => { S.language = v; if (window.HikariI18n) HikariI18n.set(v); saveSettings(); setTimeout(() => location.reload(), 450); })),
       line("Animations réduites", "Interface plus sobre, moins d'effets", toggle(S.reducedMotion, (v) => { S.reducedMotion = v; document.body.classList.toggle("reduced", v); applyUiBg(); saveSettings(); })),
       line("Fond de l'interface", "Graphe : des nœuds reliés qui suivent ta souris (clique dans le vide pour les disperser). Aurore : des nappes de couleur.", seg([{ v: "graph", label: "Graphe", icon: "globe" }, { v: "aurora", label: "Aurore", icon: "sparkles" }], S.uiBackground || "graph", (v) => { S.uiBackground = v; applyUiBg(); saveSettings(); })));
 
@@ -1571,6 +1572,8 @@
     try {
       const s = await call("getState");
       Object.assign(st, { presets: s.presets || [], settings: s.settings, monitors: s.monitors, library: s.library, playlists: s.playlists, paused: s.paused, cacheBytes: s.cacheBytes, version: s.version, update: s.update || null });
+      // the language chosen in the settings also applies to the wallpaper pages (they share this storage)
+      if (window.HikariI18n && s.settings && s.settings.language && s.settings.language !== HikariI18n.pref) { HikariI18n.set(s.settings.language); location.reload(); return; }
       const ju = s.update && s.update.justUpdated;
       if (ju === "ok") { setTimeout(() => toast(`Hikari est à jour : version ${s.version}`, "ok", "sparkles"), 900); call("updSeen"); }
       else if (ju === "failed") { setTimeout(() => toast("La mise à jour n'a pas pu être installée. Tes fichiers n'ont pas changé.", "err"), 900); call("updSeen"); }

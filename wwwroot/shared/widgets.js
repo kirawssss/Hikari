@@ -116,8 +116,8 @@
   // ======================================================================
   // time & calendar helpers
   // ======================================================================
-  const DAYS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
-  const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+  const DAYS = (window.HIKARI_DATES && HIKARI_DATES.days) || ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+  const MONTHS = (window.HIKARI_DATES && HIKARI_DATES.months) || ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
   const JP_DAYS = ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"];
   const fmtCache = {};
   function tparts(tz) {
@@ -521,7 +521,7 @@
         if (i >= 35 && n > dim && (i - startDow + 1 - dim) > 0 && Math.floor((startDow + dim - 1) / 7) < 5) break;
         cells += `<i class="${out ? "out" : ""} ${!out && n === t.D ? "today" : ""} ${p.weekends && dow >= 5 ? "we" : ""}">${out && !p.others ? "" : day}</i>`;
       }
-      inst.c.innerHTML = `<div class="cal"><div class="cal-h gt">${MONTHS[t.M]} <small>${t.Y}</small></div><div class="cal-g">${["L", "M", "M", "J", "V", "S", "D"].map((d) => `<u>${d}</u>`).join("")}${cells}</div></div>`;
+      inst.c.innerHTML = `<div class="cal"><div class="cal-h gt">${MONTHS[t.M]} <small>${t.Y}</small></div><div class="cal-g">${((window.HIKARI_DATES && HIKARI_DATES.weekLetters) || ["L", "M", "M", "J", "V", "S", "D"]).map((d) => `<u>${d}</u>`).join("")}${cells}</div></div>`;
     },
   });
 
@@ -1381,7 +1381,7 @@
   const JS_TEMPLATE = `// hikari.on(nom, fonction) reçoit : "media", "lyrics", "sys", "audioOut", "weather", "audio", "tick"
 hikari.on("tick", () => {
   const d = new Date();
-  document.getElementById("t").textContent = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  document.getElementById("t").textContent = d.toLocaleTimeString(window.HIKARI_LANG === "en" ? "en-GB" : "fr-FR", { hour: "2-digit", minute: "2-digit" });
 });
 hikari.on("media", (m) => {
   document.getElementById("song").textContent = m.active ? "♪ " + m.title + " — " + m.artist : "♪ …";

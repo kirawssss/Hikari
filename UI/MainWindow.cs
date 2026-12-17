@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -85,7 +85,7 @@ public sealed class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Importer des fonds d'écran",
+            Title = Lang.T("Importer des fonds d'écran", "Import wallpapers"),
             Multiselect = true,
             Filter = "Fonds d'écran|*.mp4;*.webm;*.mov;*.m4v;*.mkv;*.gif;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.avif;*.html;*.htm|Vidéos|*.mp4;*.webm;*.mov;*.m4v;*.mkv|Images|*.gif;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.avif|Pages web|*.html;*.htm",
         };
@@ -94,7 +94,7 @@ public sealed class MainWindow : Window
 
     public List<string>? PickFolder()
     {
-        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Dossier d'un fond d'écran web (contenant index.html)", Multiselect = true };
+        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = Lang.T("Dossier d'un fond d'écran web (contenant index.html)", "Folder of a web wallpaper (containing index.html)"), Multiselect = true };
         return dlg.ShowDialog(this) == true ? dlg.FolderNames.ToList() : null;
     }
 }

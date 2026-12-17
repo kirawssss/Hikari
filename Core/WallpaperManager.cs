@@ -209,7 +209,7 @@ public sealed class WallpaperManager : IDisposable
             yield return new
             {
                 id = s.DeviceName,
-                name = "Écran " + new string(s.DeviceName.Where(char.IsDigit).ToArray()),
+                name = Lang.T("Écran ", "Screen ") + new string(s.DeviceName.Where(char.IsDigit).ToArray()),
                 x = s.Bounds.X, y = s.Bounds.Y, w = s.Bounds.Width, h = s.Bounds.Height,
                 primary = s.Primary,
                 itemId = item?.Id,
@@ -309,6 +309,7 @@ public sealed class WallpaperManager : IDisposable
         s.FirstRunDone = true;
         bool fpsChanged = s.FpsLimit != Settings.FpsLimit || Math.Abs(s.RenderScale - Settings.RenderScale) > 0.001;
         bool startupChanged = s.StartWithWindows != Settings.StartWithWindows;
+        Lang.Setting = s.Language ?? "auto";
         Settings = s;
         SaveSettings();
         if (fpsChanged)

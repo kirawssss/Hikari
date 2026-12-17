@@ -51,6 +51,7 @@ public sealed class App : Application
         LoadIcon();
         var library = new Library();
         _mgr = new WallpaperManager(library);
+        Lang.Setting = _mgr.Settings.Language ?? "auto";
         _mgr.StateChanged += UpdateTray;
         _mgr.OpenUiRequested += () => Dispatcher.InvokeAsync(ShowWindow);
         if (e.Args.Contains("--updated")) _mgr.Updater.JustUpdated = "ok";
@@ -75,7 +76,7 @@ public sealed class App : Application
         catch (Exception ex)
         {
             Paths.Log("Start: " + ex);
-            MessageBox.Show("Hikari n'a pas pu démarrer le moteur de rendu (WebView2).\n\n" + ex.Message, "Hikari", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(Lang.T("Hikari n'a pas pu démarrer le moteur de rendu (WebView2).", "Hikari could not start its rendering engine (WebView2).") + "\n\n" + ex.Message, "Hikari", MessageBoxButton.OK, MessageBoxImage.Error);
         }
 
         if (!e.Args.Contains("--background")) ShowWindow();
@@ -110,13 +111,13 @@ public sealed class App : Application
             Visible = true,
         };
         var menu = new Forms.ContextMenuStrip { ShowImageMargin = false, RenderMode = Forms.ToolStripRenderMode.System };
-        menu.Items.Add("Ouvrir Hikari", null, (_, _) => ShowWindow());
-        _pauseItem = new Forms.ToolStripMenuItem("Mettre en pause", null, (_, _) => _mgr!.SetManualPause(!_mgr.ManualPause));
+        menu.Items.Add(Lang.T("Ouvrir Hikari", "Open Hikari"), null, (_, _) => ShowWindow());
+        _pauseItem = new Forms.ToolStripMenuItem(Lang.T("Mettre en pause", "Pause"), null, (_, _) => _mgr!.SetManualPause(!_mgr.ManualPause));
         menu.Items.Add(_pauseItem);
-        menu.Items.Add("Fond suivant", null, (_, _) => _mgr!.Next());
-        menu.Items.Add("Éditer les widgets sur cet écran", null, (_, _) => _ = _mgr!.BeginDesktopEditAsync(null));
+        menu.Items.Add(Lang.T("Fond suivant", "Next wallpaper"), null, (_, _) => _mgr!.Next());
+        menu.Items.Add(Lang.T("Éditer les widgets sur cet écran", "Edit widgets on this screen"), null, (_, _) => _ = _mgr!.BeginDesktopEditAsync(null));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Quitter", null, (_, _) => Quit());
+        menu.Items.Add(Lang.T("Quitter", "Quit"), null, (_, _) => Quit());
         _tray.ContextMenuStrip = menu;
         _tray.MouseClick += (_, ev) => { if (ev.Button == Forms.MouseButtons.Left) ShowWindow(); };
         _tray.BalloonTipClicked += (_, _) => ShowWindow();
@@ -131,13 +132,13 @@ public sealed class App : Application
         if (u == null || _tray == null || u.Version == _notifiedVersion) return;
         _notifiedVersion = u.Version;
         if (_window != null) return; // the open window shows its own banner
-        _tray.ShowBalloonTip(8000, "Mise à jour disponible", $"Hikari {u.Version} est disponible. Clique ici pour voir les nouveautés et l'installer.", Forms.ToolTipIcon.Info);
+        _tray.ShowBalloonTip(8000, Lang.T("Mise à jour disponible", "Update available"), Lang.T($"Hikari {u.Version} est disponible. Clique ici pour voir les nouveautés et l'installer.", $"Hikari {u.Version} is available. Click here to see what's new and install it."), Forms.ToolTipIcon.Info);
     }
 
     private void UpdateTray()
     {
         if (_pauseItem != null && _mgr != null)
-            _pauseItem.Text = _mgr.ManualPause ? "Reprendre" : "Mettre en pause";
+            _pauseItem.Text = _mgr.ManualPause ? Lang.T("Reprendre", "Resume") : Lang.T("Mettre en pause", "Pause");
     }
 
     private void ShowWindow()

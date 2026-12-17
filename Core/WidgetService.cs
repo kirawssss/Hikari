@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -149,7 +149,7 @@ public sealed class WidgetService
                 {
                     using var dlg = new OpenFileDialog
                     {
-                        Title = "Choisir une image, un GIF ou une vidéo courte",
+                        Title = Lang.T("Choisir une image, un GIF ou une vidéo courte", "Choose an image, a GIF or a short video"),
                         Filter = "Images et GIF|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.svg;*.apng;*.avif;*.webm;*.mp4|Tous les fichiers|*.*",
                     };
                     files = dlg.ShowDialog(owner) == DialogResult.OK ? new List<string> { dlg.FileName } : null;
