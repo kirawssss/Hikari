@@ -1685,7 +1685,8 @@ hikari.on("media", (m) => {
     }
 
     // ---------------- per-frame work (called by the renderer loop) ----------------
-    frame(dt) {
+    // motionOnly: called between two drawn frames, only to follow the wallpaper's motion (no widget animation)
+    frame(dt, motionOnly) {
       this.audio.sb += (this.audio.bass - this.audio.sb) * Math.min(1, dt * 12);
       const bg = this.bg;
       if (this.groups) for (const [, g] of this.groups) {
@@ -1701,7 +1702,7 @@ hikari.on("media", (m) => {
         const beat = num(m.beat) > 0 ? `scale(${(1 + this.audio.sb * num(m.beat) * 0.25).toFixed(4)})` : "";
         if (beat !== g.beatTf) { g.box.style.transform = beat; g.beatTf = beat; }
         // members whose content changes size (lyrics, titles) move the centre a little: follow it now and then
-        if (performance.now() - (g.pivotAt || 0) > 1000) this.groupPivot(g);
+        if (!motionOnly && performance.now() - (g.pivotAt || 0) > 1000) this.groupPivot(g);
       }
       for (const [, i] of this.inst) {
         if (i.w.hidden) continue;
@@ -1709,7 +1710,7 @@ hikari.on("media", (m) => {
         let tf = "";
         if (i.grouped) {
           if (i.parTf) { i.par.style.transform = ""; i.parTf = ""; }
-          if (i.def.onFrame && (!i.def.frame || i.def.frame(i.w.p))) { try { i.def.onFrame(i, dt); } catch (e) { console.error(e); } }
+          if (!motionOnly && i.def.onFrame && (!i.def.frame || i.def.frame(i.w.p))) { try { i.def.onFrame(i, dt); } catch (e) { console.error(e); } }
           continue;
         }
         if (bg && s.follow !== false && (Math.abs(bg.s - 1) > 1e-4 || bg.tx || bg.ty)) {
@@ -1726,7 +1727,7 @@ hikari.on("media", (m) => {
         }
         if (tf !== i.parTf) { i.par.style.transform = tf; i.parTf = tf; }
         if (num(s.beat) > 0) i.tilt.style.transform = `${i.tiltBase || ""} scale(${(1 + this.audio.sb * num(s.beat) * 0.25).toFixed(4)})`;
-        if (i.def.onFrame && (!i.def.frame || i.def.frame(i.w.p))) { try { i.def.onFrame(i, dt); } catch (e) { console.error(e); } }
+        if (!motionOnly && i.def.onFrame && (!i.def.frame || i.def.frame(i.w.p))) { try { i.def.onFrame(i, dt); } catch (e) { console.error(e); } }
       }
     }
 
