@@ -73,7 +73,7 @@
   const st = {
     settings: {}, monitors: [], library: [], playlists: [], paused: false, cacheBytes: 0, version: "", update: null, updHidden: "",
     target: "all", page: "discover",
-    discover: { kind: "image", source: "wallgeneral", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0 },
+    discover: { kind: "video", source: "motionbgs", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0 },
     libFilter: "all", libQuery: "",
     downloads: new Map(),
     selMonitor: null,
@@ -426,11 +426,13 @@
   const SOURCES = [
     { v: "wallgeneral", kind: "image", label: "Fonds d'écran", icon: "image", desc: "Paysages, villes, espace, nature, art numérique, minimalisme : des centaines de milliers de fonds en haute définition, animés par Hikari." },
     { v: "wallhaven", kind: "image", label: "Anime", icon: "sparkles", desc: "Des centaines de milliers d'illustrations anime et manga, animées par Hikari : parallaxe, pétales de sakura, pluie, lucioles…" },
+    { v: "motionbgs", kind: "video", label: "MotionBGs", icon: "sparkles", desc: "Des milliers de fonds animés en 4K : anime, jeux, villes la nuit, nature, cyberpunk… Sans compte ni clé." },
     { v: "pexels", kind: "video", label: "Pexels", icon: "film", desc: "Vidéos HD et 4K libres de droits : nature, villes, néons, espace, abstrait." },
     { v: "pixabay", kind: "video", label: "Pixabay", icon: "film", desc: "Encore des milliers de vidéos libres de droits, idéales en boucle." },
     { v: "catalog", kind: "both", label: "Mon catalogue", icon: "link", desc: "Tes propres liens et les catalogues partagés que tu as ajoutés dans les réglages." },
   ];
   const TAGS = {
+    motionbgs: ["anime", "games", "nature", "rain", "cyberpunk", "japan", "city", "night", "dark", "car", "space", "samurai", "sunset", "lofi"],
     wallgeneral: ["nature", "mountains", "city", "night", "space", "ocean", "forest", "minimalist", "abstract", "sunset", "aurora", "rain", "architecture", "cars", "landscape"],
     wallhaven: ["sakura", "night city", "scenery", "rain", "lofi", "sunset", "stars", "cyberpunk", "ocean", "train", "school", "forest", "snow", "space", "Studio Ghibli", "Your Name", "Demon Slayer", "Genshin Impact"],
     pexels: ["neon", "nature", "abstract", "space", "rain", "ocean", "city night", "clouds", "particles", "fire", "aurora", "forest", "underwater"],
@@ -498,7 +500,7 @@
     if (TAGS[d.source].length) el.appendChild(chips);
 
     el.appendChild(h(`<div id="results"></div>`));
-    el.appendChild(h(`<div class="note">${d.source === "wallhaven" || d.source === "wallgeneral" ? "Images : wallhaven.cc (filtre tout public actif)" : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
+    el.appendChild(h(`<div class="note">${d.source === "wallhaven" || d.source === "wallgeneral" ? "Images : wallhaven.cc (filtre tout public actif)" : d.source === "motionbgs" ? "Fonds animés fournis par MotionBGs.com, avec leur accord" : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
     if (d.items.length) renderResults(true); else renderResults();
   };
 
@@ -600,7 +602,7 @@
         <span class="badge">${icon(it.type === "video" ? "film" : "image")}${esc(resLabel(it.width, it.height) || (it.type === "video" ? "Vidéo" : "Image"))}</span>
         ${inLib ? `<span class="badge ok">${icon("check")}Téléchargé</span>` : ""}
       </div>
-      <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(it.author || it.source)}</small></div>
+      <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(it.source === "motionbgs" ? "Vient de MotionBGs" : it.author || it.source)}</small></div>
         <div class="acts">
           ${inLib ? "" : `<button class="btn sm icon" data-act="dl" title="Ajouter à la bibliothèque">${icon("download")}</button>`}
           <button class="btn sm primary" data-act="apply">${icon("play", "fill")}<span>Appliquer</span></button>
@@ -657,7 +659,7 @@
   function openLightbox(it, card) {
     const wrap = h(`<div class="modal-wrap"><div class="modal glass wide" style="padding:16px;gap:12px">
       <div style="position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:${it.width && it.height ? it.width + "/" + it.height : "16/9"};margin:0 auto;width:min(100%, calc(64vh * ${it.width && it.height ? it.width + " / " + it.height : "16 / 9"}))"></div>
-      <div class="row-line"><div class="lbl"><b>${esc(it.title)}</b><small>${esc([it.author, resLabel(it.width, it.height), it.width && it.height ? it.width + "×" + it.height : ""].filter(Boolean).join(" · "))}</small></div>
+      <div class="row-line"><div class="lbl"><b>${esc(it.title)}</b><small>${esc([it.source === "motionbgs" ? "Vient de MotionBGs" : it.author, resLabel(it.width, it.height), it.width && it.height ? it.width + "×" + it.height : ""].filter(Boolean).join(" · "))}</small></div>
       <div style="display:flex;gap:8px">${it.page ? `<button class="btn" data-a="src">${icon("external")}<span>Source</span></button>` : ""}
       <button class="btn" data-a="dl">${icon("download")}<span>Bibliothèque</span></button>
       <button class="btn primary" data-a="apply">${icon("play", "fill")}<span>Appliquer sur ${esc(targetLabel())}</span></button></div></div></div></div>`);
@@ -937,7 +939,7 @@
       <div class="thumb"></div><div class="shade"></div><div class="sheen"></div><div class="rim"></div>
       <div class="badges"><span class="badge">${icon(TYPE_ICON[it.type])}${TYPE_LABEL[it.type]}</span>${live.length ? `<span class="badge live">${esc(live.map((m) => m.name.replace("Écran ", "É")).join(" · "))}</span>` : ""}</div>
       <button class="fav ${it.favorite ? "on" : ""}" data-act="fav" title="Favori">${icon("heart")}</button>
-      <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(it.source === "builtin" ? "Hikari · temps réel" : it.source === "local" ? "Importé" : it.source === "wallhaven" ? "Anime · wallhaven" : it.source)}${it.sizeBytes ? " · " + fmtBytes(it.sizeBytes) : ""}</small></div>
+      <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(it.source === "builtin" ? "Hikari · temps réel" : it.source === "local" ? "Importé" : it.source === "wallhaven" ? "Anime · wallhaven" : it.source === "motionbgs" ? "Vient de MotionBGs" : it.source)}${it.sizeBytes ? " · " + fmtBytes(it.sizeBytes) : ""}</small></div>
         <div class="acts"><button class="btn sm icon" data-act="edit" title="Personnaliser">${icon("sliders")}</button><button class="btn sm primary" data-act="apply">${icon("play", "fill")}<span>Appliquer</span></button></div></div></div>`);
     const th = $(".thumb", c);
     th.setAttribute("style", itemThumbStyle(it));

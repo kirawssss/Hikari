@@ -37,6 +37,8 @@
     "Passer": "Skip", "Suivant": "Next", "C'est parti": "Let's go", "Guide de démarrage": "Getting started", "Revoir la visite rapide de Hikari": "Replay the quick tour of Hikari", "Revoir le guide": "Replay the guide",
     "Clique sur un widget pour le régler": "Click a widget to adjust it", "Raccourcis": "Shortcuts",
     "Glisser : déplacer · Coins : agrandir · Rond du haut : tourner · Ctrl+Z annuler · Ctrl+D dupliquer · Suppr effacer · Maj+clic : plusieurs · Alt : sans aimant": "Drag: move · Corners: resize · Top dot: rotate · Ctrl+Z undo · Ctrl+D duplicate · Del remove · Shift+click: several · Alt: no snapping",
+    "Des milliers de fonds animés en 4K : anime, jeux, villes la nuit, nature, cyberpunk… Sans compte ni clé.": "Thousands of 4K live wallpapers: anime, games, cities at night, nature, cyberpunk… No account, no key.",
+    "Fonds animés fournis par MotionBGs.com, avec leur accord": "Live wallpapers provided by MotionBGs.com, with their permission", "Vient de MotionBGs": "From MotionBGs",
     "Fonds d'écran": "Wallpapers", "Auto": "Auto", "Entier + flou": "Whole + blur",
     "Auto : un fond pensé pour l'autre sens d'écran (horizontal sur un écran vertical, ou l'inverse) est montré en entier sur une copie floutée de lui-même.": "Auto: a wallpaper made for the other screen shape (landscape on a portrait screen, or the reverse) is shown whole over a blurred copy of itself.", "Rechercher : montagne, ville, espace…": "Search: mountain, city, space…",
     "Paysages, villes, espace, nature, art numérique, minimalisme : des centaines de milliers de fonds en haute définition, animés par Hikari.": "Landscapes, cities, space, nature, digital art, minimalism: hundreds of thousands of HD wallpapers, brought to life by Hikari.",

@@ -30,6 +30,7 @@ public sealed class Sources
             {
                 "wallhaven" => await Wallhaven(query, page, orientation, sort, "010", ct),
                 "wallgeneral" => await Wallhaven(query, page, orientation, sort, "100", ct),
+                "motionbgs" => await MotionBgs(query, page, orientation, ct),
                 "pexels" => await Pexels(query, page, orientation, ct),
                 "pixabay" => await Pixabay(query, page, orientation, ct),
                 "catalog" => await Catalog(query, ct),
@@ -87,6 +88,62 @@ public sealed class Sources
         var meta = doc.RootElement.GetProperty("meta");
         res.HasMore = meta.GetProperty("current_page").GetInt32() < meta.GetProperty("last_page").GetInt32();
         return res;
+    }
+
+    // ---------------- MotionBGs (live wallpapers) ----------------
+    // Used with the permission of motionbgs.com (December 2026), on the condition that every wallpaper says it comes
+    // from MotionBGs. One request per page of 36: the lists of the site, nothing else.
+    private const string MotionBgsHost = "https://motionbgs.com";
+    private static readonly System.Text.RegularExpressions.Regex MbItem = new(
+        "<a title=\"([^\"]+?)(?: live wallpaper)?\" href=(/[^ >]+)>(.*?)</a>", System.Text.RegularExpressions.RegexOptions.Singleline);
+
+    private async Task<SearchResult> MotionBgs(string q, int page, string orientation, CancellationToken ct)
+    {
+        bool portrait = orientation == "portrait";
+        var tag = string.Join("-", (q ?? "").ToLowerInvariant().Split(new[] { ' ', '-', '_' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => new string(w.Where(char.IsLetterOrDigit).ToArray())).Where(w => w.Length > 0));
+        string basePath = tag.Length > 0 ? $"/tag:{tag}/" : portrait ? "/mobile/" : "/4k/";
+        string? html = await MbGet(basePath + (page > 1 ? page + "/" : ""), ct);
+        // not a known tag: the site's own search (one page)
+        if (tag.Length > 0 && page == 1 && (html == null || !html.Contains("<span class=ttl>")))
+            html = await MbGet("/search?q=" + Uri.EscapeDataString(q!.Trim()), ct);
+        if (html == null) return new SearchResult { HasMore = false };
+
+        var res = new SearchResult();
+        var pag = html.IndexOf("<section class=pag>", StringComparison.Ordinal);
+        res.HasMore = pag >= 0 && html.IndexOf("Next", pag, StringComparison.Ordinal) > 0;
+        foreach (System.Text.RegularExpressions.Match m in MbItem.Matches(html))
+        {
+            var href = m.Groups[2].Value;
+            var body = m.Groups[3].Value;
+            if (!body.Contains("<span class=ttl>")) continue;
+            bool mobile = href.StartsWith("/mobile/");
+            // the site has no vertical pages per tag: a portrait search shows the landscape ones (framed whole by "Auto")
+            if (mobile != portrait && !(portrait && tag.Length > 0)) continue;
+            var img = System.Text.RegularExpressions.Regex.Match(body, "src=(/i/c/[^ >]+/media/(\\d+)/([^/ >]+?)(?:\\.\\d+x\\d+)?\\.(?:jpg|png|webp))");
+            if (!img.Success) continue;
+            string id = img.Groups[2].Value, name = img.Groups[3].Value;
+            bool is4k = System.Text.RegularExpressions.Regex.IsMatch(body, "class=frm>\\s*4K");
+            var thumb = MotionBgsHost + (mobile ? img.Groups[1].Value : System.Text.RegularExpressions.Regex.Replace(img.Groups[1].Value, "^/i/c/\\d+x\\d+/", "/i/c/546x308/"));
+            res.Items.Add(new RemoteItem
+            {
+                Source = "motionbgs", Type = "video", RemoteId = id,
+                Title = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim(),
+                Thumb = thumb, Page = MotionBgsHost + href, Author = "MotionBGs",
+                Url = MotionBgsHost + (mobile ? $"/dl/mhd/{id}/" : is4k ? $"/dl/4k/{id}/" : $"/dl/hd/{id}/"),
+                Preview = MotionBgsHost + $"/media/{id}/{name}." + (mobile ? "304x540.mp4" : "960x540.mp4"),
+                Width = mobile ? 1080 : is4k ? 3840 : 1920, Height = mobile ? 1920 : is4k ? 2160 : 1080,
+            });
+        }
+        return res;
+    }
+
+    private static async Task<string?> MbGet(string path, CancellationToken ct)
+    {
+        using var resp = await Http.GetAsync(MotionBgsHost + path, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadAsStringAsync(ct);
     }
 
     // ---------------- Pexels (video) ----------------
