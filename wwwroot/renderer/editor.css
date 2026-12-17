@@ -223,3 +223,10 @@ body.ed-desk #ed-toasts { bottom: 84px; }
 /* studio: the screen is a framed preview */
 body.ed-studio { background: transparent; }
 body.studio #screen { border-radius: 10px; overflow: hidden; box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .9), 0 0 0 1px rgba(255, 255, 255, .1); }
+
+/* palette drag: the tile follows the pointer, the wallpaper lights up when the widget can be dropped there */
+.ec-type.tile { touch-action: none; }
+.ec-ghost { position: fixed; z-index: 2147483000; pointer-events: none; transform: translate(-50%, -50%) scale(1.06); opacity: .92; box-shadow: 0 14px 40px rgba(0,0,0,.45); backdrop-filter: blur(10px); }
+body.ed-dragging, body.ed-dragging * { cursor: grabbing !important; user-select: none !important; }
+body.ed-dragging #ed-ov { outline: 2px dashed rgba(255,255,255,.35); outline-offset: -2px; transition: outline-color .15s, background .15s; }
+body.ed-drop-ok #ed-ov { outline-color: var(--accent, #a78bfa); background: rgba(167,139,250,.08); }

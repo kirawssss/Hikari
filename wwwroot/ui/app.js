@@ -73,7 +73,7 @@
   const st = {
     settings: {}, monitors: [], library: [], playlists: [], paused: false, cacheBytes: 0, version: "", update: null, updHidden: "",
     target: "all", page: "discover",
-    discover: { kind: "video", source: "motionbgs", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0 },
+    discover: { kind: "video", source: "allvideo", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0 },
     libFilter: "all", libQuery: "",
     downloads: new Map(),
     selMonitor: null,
@@ -424,6 +424,8 @@
   // DISCOVER
   // ======================================================================
   const SOURCES = [
+    { v: "allimage", kind: "image", label: "Tout", icon: "search", desc: "Tous les fonds d'écran en une seule recherche : paysages, villes, espace, art, anime…" },
+    { v: "allvideo", kind: "video", label: "Tout", icon: "search", desc: "Tous les fonds animés en une seule recherche : MotionBGs, MoeWalls, DesktopHut, Wallpaper Waifu (et Pexels, Pixabay si tu as une clé)." },
     { v: "wallgeneral", kind: "image", label: "Fonds d'écran", icon: "image", desc: "Paysages, villes, espace, nature, art numérique, minimalisme : des centaines de milliers de fonds en haute définition, animés par Hikari." },
     { v: "wallhaven", kind: "image", label: "Anime", icon: "sparkles", desc: "Des centaines de milliers d'illustrations anime et manga, animées par Hikari : parallaxe, pétales de sakura, pluie, lucioles…" },
     { v: "motionbgs", kind: "video", label: "MotionBGs", icon: "sparkles", desc: "Des milliers de fonds animés en 4K : anime, jeux, villes la nuit, nature, cyberpunk… Sans compte ni clé." },
@@ -439,6 +441,8 @@
   const creditOf = (it) => CREDIT[it.source] ? "Vient de " + CREDIT[it.source] : "";
   const TAGS = {
     motionbgs: ["anime", "games", "nature", "rain", "cyberpunk", "japan", "city", "night", "dark", "car", "space", "samurai", "sunset", "lofi"],
+    allvideo: ["anime", "rain", "nature", "cyberpunk", "space", "games", "city", "night", "car", "fantasy", "sunset", "japan", "ocean", "dark"],
+    allimage: ["landscape", "city", "space", "nature", "minimalist", "anime", "mountains", "night", "abstract", "forest", "ocean", "neon"],
     moewalls: ["anime", "genshin", "honkai", "naruto", "one piece", "demon slayer", "rain", "night", "sunset", "cyberpunk"],
     desktophut: ["anime", "nature", "space", "car", "cyberpunk", "rain", "ocean", "fantasy", "dark", "city"],
     wallpaperwaifu: ["anime", "fantasy", "games", "landscape", "rain", "night", "sakura", "neon", "girl", "dragon"],
@@ -483,7 +487,7 @@
       o.appendChild(seg([{ v: "landscape", label: "Paysage" }, { v: "portrait", label: "Portrait" }], d.orientation, (v) => { d.orientation = v; resetDiscover(); renderResults(); }));
       tb.appendChild(o);
     }
-    if (d.source === "wallhaven" || d.source === "wallgeneral") {
+    if (d.source === "wallhaven" || d.source === "wallgeneral" || d.source === "allimage") {
       const o = h(`<div class="glass pill" style="padding:4px;height:44px;display:flex;align-items:center"></div>`);
       o.appendChild(seg([{ v: "top", label: "Top" }, { v: "latest", label: "Récents" }, { v: "views", label: "Populaires" }, { v: "random", label: "Aléatoire" }], d.sort, (v) => { d.sort = v; resetDiscover(); renderResults(); }));
       tb.appendChild(o);
@@ -509,7 +513,7 @@
     if (TAGS[d.source].length) el.appendChild(chips);
 
     el.appendChild(h(`<div id="results"></div>`));
-    el.appendChild(h(`<div class="note">${d.source === "wallhaven" || d.source === "wallgeneral" ? "Images : wallhaven.cc (filtre tout public actif)" : CREDIT[d.source] ? `Fonds animés fournis par ${CREDIT[d.source]}, avec leur accord` : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
+    el.appendChild(h(`<div class="note">${d.source === "wallhaven" || d.source === "wallgeneral" || d.source === "allimage" ? "Images : wallhaven.cc (filtre tout public actif)" : d.source === "allvideo" ? "Fonds animés de MotionBGs, MoeWalls, DesktopHut et Wallpaper Waifu, avec leur accord. Chaque fond indique d'où il vient." : CREDIT[d.source] ? `Fonds animés fournis par ${CREDIT[d.source]}, avec leur accord` : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
     if (d.items.length) renderResults(true); else renderResults();
   };
 
@@ -948,7 +952,7 @@
       <div class="thumb"></div><div class="shade"></div><div class="sheen"></div><div class="rim"></div>
       <div class="badges"><span class="badge">${icon(TYPE_ICON[it.type])}${TYPE_LABEL[it.type]}</span>${live.length ? `<span class="badge live">${esc(live.map((m) => m.name.replace("Écran ", "É")).join(" · "))}</span>` : ""}</div>
       <button class="fav ${it.favorite ? "on" : ""}" data-act="fav" title="Favori">${icon("heart")}</button>
-      <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(it.source === "builtin" ? "Hikari · temps réel" : it.source === "local" ? "Importé" : it.source === "wallhaven" ? "Anime · wallhaven" : creditOf(it) || it.source)}${it.sizeBytes ? " · " + fmtBytes(it.sizeBytes) : ""}</small></div>
+      <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(it.source === "builtin" ? "Hikari · temps réel" : it.source === "local" ? "Importé" : it.source === "wallhaven" ? "Anime · wallhaven" : it.source === "wallgeneral" ? "Fond d'écran · wallhaven" : creditOf(it) || it.source)}${it.sizeBytes ? " · " + fmtBytes(it.sizeBytes) : ""}</small></div>
         <div class="acts"><button class="btn sm icon" data-act="edit" title="Personnaliser">${icon("sliders")}</button><button class="btn sm primary" data-act="apply">${icon("play", "fill")}<span>Appliquer</span></button></div></div></div>`);
     const th = $(".thumb", c);
     th.setAttribute("style", itemThumbStyle(it));

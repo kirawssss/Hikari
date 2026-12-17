@@ -29,6 +29,8 @@ public sealed class Sources
         {
             return source switch
             {
+                "allvideo" => await AllVideos(query, page, orientation, ct),
+                "allimage" => await Wallhaven(query, page, orientation, sort, "110", ct),
                 "wallhaven" => await Wallhaven(query, page, orientation, sort, "010", ct),
                 "wallgeneral" => await Wallhaven(query, page, orientation, sort, "100", ct),
                 "motionbgs" => await MotionBgs(query, page, orientation, ct),
@@ -56,6 +58,37 @@ public sealed class Sources
         }
     }
 
+    // ---------------- Every video source at once ----------------
+    // One search across all partner sites (and Pexels/Pixabay when the user has a key), mixed one by one so each
+    // site shows up near the top. A site that fails or is slow does not stop the others.
+    private async Task<SearchResult> AllVideos(string q, int page, string orientation, CancellationToken ct)
+    {
+        var s = _settings();
+        var jobs = new List<Task<SearchResult>>
+        {
+            Safe("motionbgs", () => MotionBgs(q, page, orientation, ct)),
+            Safe("moewalls", () => WpWalls("moewalls", q, page, orientation, ct)),
+            Safe("desktophut", () => DesktopHut(q, page, orientation, ct)),
+            Safe("wallpaperwaifu", () => WpWalls("wallpaperwaifu", q, page, orientation, ct)),
+        };
+        if (!string.IsNullOrWhiteSpace(s.PexelsKey)) jobs.Add(Safe("pexels", () => Pexels(q, page, orientation, ct)));
+        if (!string.IsNullOrWhiteSpace(s.PixabayKey)) jobs.Add(Safe("pixabay", () => Pixabay(q, page, orientation, ct)));
+        var parts = await Task.WhenAll(jobs);
+
+        var res = new SearchResult { HasMore = parts.Any(p => p.HasMore) };
+        for (int i = 0; parts.Any(p => i < p.Items.Count); i++)
+            foreach (var p in parts) if (i < p.Items.Count) res.Items.Add(p.Items[i]);
+        if (res.Items.Count == 0 && parts.All(p => p.Error != null)) res.Error = "Connexion impossible aux sites de fonds animés.";
+        return res;
+    }
+
+    private static async Task<SearchResult> Safe(string name, Func<Task<SearchResult>> run)
+    {
+        try { return await run(); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e) { Paths.Log($"Search {name}: {e.Message}"); return new SearchResult { Error = e.Message }; }
+    }
+
     // ---------------- Wallhaven (anime) ----------------
     private async Task<SearchResult> Wallhaven(string q, int page, string orientation, string sort, string categories, CancellationToken ct)
     {
@@ -75,7 +108,8 @@ public sealed class Sources
                 ? string.Join(", ", t.EnumerateArray().Take(3).Select(x => x.GetProperty("name").GetString())) : "";
             res.Items.Add(new RemoteItem
             {
-                Source = "wallhaven", Type = "image",
+                // anime pictures get the anime treatment (sakura petals, label); everything else is a plain wallpaper
+                Source = d.TryGetProperty("category", out var cat) && cat.GetString() != "anime" ? "wallgeneral" : "wallhaven", Type = "image",
                 RemoteId = d.GetProperty("id").GetString()!,
                 Title = string.IsNullOrEmpty(tags) ? (categories == "010" ? "Illustration anime" : "Fond d'écran") : tags,
                 // "original" keeps the picture's own shape; "large" is cut to 3:2 and hides most of a portrait

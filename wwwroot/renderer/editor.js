@@ -259,24 +259,55 @@
     E.downHandler = down;
     document.addEventListener("pointerdown", down, true);
     root.addEventListener("remove", () => document.removeEventListener("pointerdown", down, true));
-    const ov = $("#ed-ov");
-    // new widget dropped from the palette
-    for (const target of [ov, scr]) {
-      target.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/hw-type")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
-      target.addEventListener("drop", (e) => {
-        const type = e.dataTransfer.getData("text/hw-type");
-        if (!type || !T[type]) return;
-        e.preventDefault();
-        const r = scr.getBoundingClientRect();
-        addWidget(type, clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1));
-      });
-    }
     scr.addEventListener("dblclick", (e) => {
       if (!E || E.test) return;
       const wEl = e.target.closest("#wlayer .w"); if (!wEl) return;
       select([wEl.dataset.id]); E.tab = "w"; renderRight();
       const ta = $("#ed-right textarea, #ed-right input[type=text]"); if (ta) { ta.focus(); ta.select && ta.select(); }
     });
+  }
+
+  // Drag a widget from the palette onto the wallpaper. Done with pointer events rather than HTML5 drag and drop,
+  // which does not work in the desktop wallpaper window. A plain click still adds the widget in the middle.
+  function paletteDrag(e, tile, type) {
+    if (e.button !== 0 || !T[type]) return;
+    const sx = e.clientX, sy = e.clientY, id = e.pointerId;
+    let ghost = null;
+    // the wallpaper runs under the floating panels: dropping on a panel or the bar adds nothing
+    const inArea = (x, y) => {
+      const r = R.area.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+      const over = document.elementFromPoint(x, y);
+      return over && over.closest("#ed-left, #ed-right, #ed-bar, .ed-modal, .ed-toast") ? null : r;
+    };
+    const move = (ev) => {
+      if (ev.pointerId !== id) return;
+      if (!ghost) {
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+        ghost = tile.cloneNode(true);
+        ghost.className = "ec-type tile ec-ghost";
+        ghost.style.width = tile.offsetWidth + "px";
+        document.body.appendChild(ghost);
+        document.body.classList.add("ed-dragging");
+      }
+      ghost.style.left = ev.clientX + "px"; ghost.style.top = ev.clientY + "px";
+      document.body.classList.toggle("ed-drop-ok", !!inArea(ev.clientX, ev.clientY));
+    };
+    const up = (ev) => {
+      if (ev.pointerId !== id) return;
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      if (!ghost) return; // a plain click: onclick handles it
+      tile._dragged = true; setTimeout(() => (tile._dragged = false), 0);
+      ghost.remove();
+      document.body.classList.remove("ed-dragging", "ed-drop-ok");
+      const r = ev.type === "pointerup" && inArea(ev.clientX, ev.clientY);
+      if (r) addWidget(type, clamp((ev.clientX - r.left) / r.width, 0, 1), clamp((ev.clientY - r.top) / r.height, 0, 1));
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
   }
 
   function screenPt(e) { const r = R.area.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, W: r.width, H: r.height }; }
@@ -657,9 +688,9 @@
         if (!types.length) continue;
         listEl.appendChild(h(`<div class="ec-sect">${esc(catName)}</div>`));
         for (const t of types) {
-          const c = h(`<button class="ec-type tile" draggable="true" title="${esc(t.desc || t.name)}"><span class="ic">${ico(t.icon)}</span><b>${esc(t.name)}</b>${t.variants.length > 1 ? `<em>${t.variants.length}</em>` : ""}</button>`);
-          c.onclick = () => addWidget(t.type);
-          c.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/hw-type", t.type); e.dataTransfer.effectAllowed = "copy"; });
+          const c = h(`<button class="ec-type tile" title="${esc(t.desc || t.name)}"><span class="ic">${ico(t.icon)}</span><b>${esc(t.name)}</b>${t.variants.length > 1 ? `<em>${t.variants.length}</em>` : ""}</button>`);
+          c.onclick = () => { if (!c._dragged) addWidget(t.type); c._dragged = false; };
+          c.addEventListener("pointerdown", (e) => paletteDrag(e, c, t.type));
           listEl.appendChild(c);
         }
       }
