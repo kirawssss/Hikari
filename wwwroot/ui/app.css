@@ -545,3 +545,41 @@ body.ui-frozen *, body.ui-frozen *::before, body.ui-frozen *::after { animation-
 .job-bot small { color: var(--ink-3); font-size: 11.5px; }
 .job-bot small:first-child { flex: 1; }
 .job.error .job-bot small:first-child { color: #fda4af; }
+
+/* cheer the progress bar on: only for fun */
+.cheer { font: 600 11.5px/1 var(--font, inherit); padding: 6px 11px; border-radius: 999px; border: 1px solid rgba(255, 182, 213, .55); cursor: pointer;
+  background: linear-gradient(135deg, rgba(255, 209, 232, .22), rgba(255, 168, 210, .16)); color: #ffd6ea; font-variant-emoji: text; white-space: nowrap;
+  transition: transform .15s, background .15s; }
+.cheer:hover { background: linear-gradient(135deg, rgba(255, 209, 232, .34), rgba(255, 168, 210, .26)); }
+.cheer:active { transform: scale(.92); }
+.card .progress .cheer { position: absolute; bottom: 10px; left: 50%; translate: -50% 0; }
+.yt-progress .cheer { margin-bottom: 4px; }
+.job-bot .cheer { padding: 4px 9px; font-size: 11px; }
+.upd-cheer { display: flex; justify-content: center; margin: 2px 0 6px; }
+.upd-cheer[hidden] { display: none; }
+.cheered { animation: cheerHop .45s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes cheerHop { 30% { transform: translateY(-5px) scale(1.03); } 100% { transform: none; } }
+#cheers { position: fixed; inset: 0; pointer-events: none; z-index: 9999; overflow: hidden; }
+.cheer-pop { position: absolute; translate: -50% -50%; display: flex; flex-direction: column; align-items: center; gap: 2px; font-variant-emoji: text;
+  transform: rotate(var(--rot)) scale(var(--s)); animation: cheerPop 1.7s cubic-bezier(.2, .9, .3, 1) forwards; }
+.cheer-pop b, .cheer-combo { font-weight: 900; font-style: italic; letter-spacing: -.01em; color: #ffd1e8;
+  -webkit-text-stroke: 1.5px #e0679d; paint-order: stroke fill; text-shadow: 0 3px 0 #b8487c, 0 6px 18px rgba(255, 105, 180, .45); }
+.cheer-pop b { font-size: 34px; white-space: nowrap; }
+.cheer-pop span { font-size: 20px; font-weight: 700; color: #fff0f7; text-shadow: 0 2px 0 #c25588, 0 0 12px rgba(255, 150, 200, .6); white-space: nowrap; }
+@keyframes cheerPop {
+  0% { opacity: 0; transform: rotate(var(--rot)) scale(calc(var(--s) * .2)); }
+  14% { opacity: 1; transform: rotate(var(--rot)) scale(calc(var(--s) * 1.18)); }
+  24% { transform: rotate(var(--rot)) scale(var(--s)); }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-60px) rotate(var(--rot)) scale(var(--s)); }
+}
+.cheer-combo { position: absolute; translate: -50% -50%; font-size: 26px; white-space: nowrap; transform: rotate(-8deg) scale(var(--s)); font-variant-emoji: text; }
+.cheer-combo.hit { animation: comboHit .35s cubic-bezier(.3, 1.8, .5, 1); }
+@keyframes comboHit { 0% { transform: rotate(-8deg) scale(calc(var(--s) * 1.45)); } 100% { transform: rotate(-8deg) scale(var(--s)); } }
+.cheer-spark { position: absolute; translate: -50% -50%; font-style: normal; font-size: 16px; color: #ffc2de; text-shadow: 0 0 8px rgba(255, 140, 200, .8);
+  animation: cheerSpark .9s ease-out forwards; font-variant-emoji: text; }
+@keyframes cheerSpark { to { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(.6); } }
+@media (prefers-reduced-motion: reduce) {
+  .cheer-pop { animation: cheerFade 1.7s forwards; } .cheer-spark { display: none; } .cheered, .cheer-combo.hit { animation: none; }
+  @keyframes cheerFade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+}

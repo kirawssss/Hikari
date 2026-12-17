@@ -510,9 +510,64 @@
     const C = 2 * Math.PI * 26;
     return `<div class="progress"><svg class="ring" viewBox="0 0 64 64"><circle class="bgc" cx="32" cy="32" r="26"/><circle class="fgc" cx="32" cy="32" r="26" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - p)}"/></svg><span>${Math.round(p * 100)}%</span></div>`;
   }
+  // ======================================================================
+  // CHEER: next to every progress bar, a button that cheers it on. It does nothing to the bar, it is only for fun:
+  // big tilted pale-pink words with little text faces pop up around it, and quick presses build a combo.
+  // ======================================================================
+  const CHEER_WORDS = ["Tu peux le faire !", "On croit en toi !", "Allez la barre !", "Courage !", "Tu gères !", "Encore un effort !",
+    "Fighting !", "La meilleure des barres ♡", "Presque !", "Trop forte !", "Vas-y vas-y !", "Fière de toi ♡"];
+  const CHEER_FACES = ["(˶˃ ᵕ ˂˶)", "(๑˃ᴗ˂)ﻭ", "٩(ˊᗜˋ*)و", "(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧", "(｡•̀ᴗ-)✧", "(*˘︶˘*).｡.:*♡", "ᕙ( •̀ ᗜ •́ )ᕗ", "(⸝⸝> ᴗ •⸝⸝)", "( ˶ˆᗜˆ˵ )", "(っ˘ω˘ς )", "ʕ•ᴥ•ʔ♡", "(≧◡≦) ♡"];
+  const cheerBtn = () => `<button class="cheer" type="button" data-cheer title="Ça ne change rien à la barre, mais ça lui fait plaisir">♡ Encourager la barre</button>`;
+  let combo = 0, comboAt = 0;
+  function cheer(from) {
+    const now = performance.now();
+    combo = now - comboAt < 2200 ? combo + 1 : 1;
+    comboAt = now;
+    let layer = $("#cheers");
+    if (!layer) { layer = h(`<div id="cheers" aria-hidden="true"></div>`); document.body.appendChild(layer); }
+    const r = from.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+    const pick = (a) => a[Math.floor(Math.random() * a.length)];
+    // around the button, on its left or right in turn, never off the window; the combo stays above them all
+    const side = combo % 2 ? -1 : 1, ang = (0.15 + Math.random() * 0.55) * Math.PI, dist = 150 + Math.random() * 90;
+    const x = Math.max(150, Math.min(W - 150, r.left + r.width / 2 + side * Math.abs(Math.cos(ang)) * dist * 1.6));
+    const y = Math.max(140, Math.min(H - 80, r.top - Math.sin(ang) * dist * 0.7));
+    const size = Math.min(1.6, 1 + combo * 0.06);
+    const pop = h(`<div class="cheer-pop"><b></b><span></span></div>`);
+    $("b", pop).textContent = pick(CHEER_WORDS);
+    $("span", pop).textContent = pick(CHEER_FACES);
+    pop.style.cssText = `left:${x}px;top:${y}px;--rot:${(Math.random() * 24 - 12).toFixed(1)}deg;--s:${size}`;
+    layer.appendChild(pop);
+    setTimeout(() => pop.remove(), 1700);
+    if (combo >= 2) {
+      let c = $(".cheer-combo", layer);
+      if (!c) { c = h(`<div class="cheer-combo"></div>`); layer.appendChild(c); }
+      c.textContent = `COMBO ×${combo} ${combo >= 10 ? "(ﾉ≧∀≦)ﾉ" : combo >= 5 ? "(˶˃ ᵕ ˂˶)" : "♡"}`;
+      c.style.cssText = `left:${Math.max(120, Math.min(W - 120, r.left + r.width / 2))}px;top:${Math.max(50, r.top - 260)}px;--s:${Math.min(1.8, 0.9 + combo * 0.08)}`;
+      c.classList.remove("hit"); void c.offsetWidth; c.classList.add("hit");
+      clearTimeout(c._t); c._t = setTimeout(() => c.remove(), 2200);
+    }
+    // a few little hearts and sparkles fly out of the button
+    for (let i = 0; i < 6; i++) {
+      const s = h(`<i class="cheer-spark">${pick(["♡", "✧", "♡", "⋆", "˚"])}</i>`);
+      const a = Math.random() * Math.PI * 2, d = 40 + Math.random() * 60;
+      s.style.cssText = `left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;--dx:${(Math.cos(a) * d).toFixed(0)}px;--dy:${(Math.sin(a) * d - 30).toFixed(0)}px`;
+      layer.appendChild(s);
+      setTimeout(() => s.remove(), 900);
+    }
+    // the bar it belongs to does a little happy hop
+    const bar = from.closest(".progress, .yt-progress, .job, .upd") || from;
+    bar.classList.remove("cheered"); void bar.offsetWidth; bar.classList.add("cheered");
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-cheer]");
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    cheer(b);
+  }, true);
+
   function setCardProgress(card, p) {
     let pr = $(".progress", card);
-    if (!pr) { card.appendChild(h(ringHtml(p))); return; }
+    if (!pr) { pr = h(ringHtml(p)); pr.appendChild(h(cheerBtn())); card.appendChild(pr); return; }
     const C = 2 * Math.PI * 26;
     $(".fgc", pr).style.strokeDashoffset = C * (1 - p);
     $("span", pr).textContent = Math.round(p * 100) + "%";
@@ -1059,7 +1114,7 @@
       const row = h(`<div class="job ${j.state}">
         <div class="job-top"><b>${esc(j.title || "Vidéo")}</b><span class="job-sp">${fmtSpeed(j.speed)}</span></div>
         <div class="job-bar"><i style="width:${Math.round((j.state === "done" ? 1 : j.progress || 0) * 100)}%"></i></div>
-        <div class="job-bot"><small>${esc(label)}</small><small>${j.state === "running" ? Math.round((j.progress || 0) * 100) + " %" : ""}</small>
+        <div class="job-bot"><small>${esc(label)}</small>${j.state === "running" ? cheerBtn() : ""}<small>${j.state === "running" ? Math.round((j.progress || 0) * 100) + " %" : ""}</small>
         <button class="btn sm ghost">${j.state === "queued" || j.state === "running" ? "Annuler" : "Retirer"}</button></div></div>`);
       $("button", row).onclick = () => call("smoothCancel", { job: j.id });
       box.appendChild(row);
@@ -1234,7 +1289,7 @@
         const key = "youtube:" + info.id;
         st.downloads.set(key, 0);
         cmd("pauseVideo");
-        const over = h(`<div class="yt-progress">${ringHtml(0)}<b>Téléchargement puis découpe…</b><small>${fmtT(yt.start)} → ${fmtT(yt.end)} · ${yt.height === 2160 ? "4K" : yt.height + "p"}${yt.audio ? " · avec son" : ""}</small><button class="btn sm" data-cancel>${icon("x")}<span>Annuler</span></button></div>`);
+        const over = h(`<div class="yt-progress">${ringHtml(0)}<b>Téléchargement puis découpe…</b><small>${fmtT(yt.start)} → ${fmtT(yt.end)} · ${yt.height === 2160 ? "4K" : yt.height + "p"}${yt.audio ? " · avec son" : ""}</small>${cheerBtn()}<button class="btn sm" data-cancel>${icon("x")}<span>Annuler</span></button></div>`);
         $(".modal", m).appendChild(over);
         $("[data-cancel]", over).onclick = () => call("cancelDownload", { key });
         const onProg = ({ key: k, progress }) => { if (k !== key) return; const C = 2 * Math.PI * 26; $(".fgc", over).style.strokeDashoffset = C * (1 - progress); $(".progress span", over).textContent = Math.round(progress * 100) + "%"; };
@@ -1396,7 +1451,7 @@
   // CUSTOMIZE DRAWER
   // ======================================================================
   const DEF = {
-    fit: "auto", posX: 50, posY: 50, speed: 1, volume: 0, brightness: 1, saturation: 1, contrast: 1, hue: 0, blur: 0, vignette: 0.25,
+    fit: "auto", posX: 50, posY: 50, speed: 1, volume: 0, motionBlur: 0.35, brightness: 1, saturation: 1, contrast: 1, hue: 0, blur: 0, vignette: 0.25,
     effect: "none", effectDensity: 0.5, effectSpeed: 1, effectColor: "", parallax: 0, kenburns: false, audioReact: 0,
     visualizer: "none", vizColor: "#c084fc", vizPosition: 85, vizScale: 1, intensity: 1,
   };
@@ -1521,7 +1576,8 @@
           range("Position horizontale", S.posX, 0, 100, 1, (v) => v + " %", set("posX")),
           range("Position verticale", S.posY, 0, 100, 1, (v) => v + " %", set("posY")));
       }
-      if (it.type === "video") add(title("Lecture"), speedRange("Vitesse", S.speed, (v) => { set("speed")(v); slowHint(it, v); }), range("Son de la vidéo", S.volume, 0, 1, 0.01, (v) => (v === 0 ? "Muet" : pct(v)), set("volume")),
+      if (it.type === "video") add(title("Lecture"), speedRange("Vitesse", S.speed, (v) => { set("speed")(v); slowHint(it, v); }),
+        range("Flou de mouvement au ralenti", S.motionBlur ?? 0.35, 0, 1, 0.01, (v) => (v === 0 ? "Désactivé" : Math.round(v * 100) + " %"), set("motionBlur")), range("Son de la vidéo", S.volume, 0, 1, 0.01, (v) => (v === 0 ? "Muet" : pct(v)), set("volume")),
         h(`<small class="hint" style="color:var(--ink-2);margin-top:-4px">Aux vitesses extrêmes, le son de la vidéo est coupé. Le volume général et « Couper le son » sont dans les réglages.</small>`));
       if (it.type === "image") add(title("Mouvement"), speedRange("Vitesse des animations", S.speed, set("speed")));
       if (it.type === "shader") add(title("Shader"), speedRange("Vitesse d'animation", S.speed, set("speed")), range("Intensité", S.intensity, 0.3, 1.6, 0.01, pct, set("intensity")));
@@ -2061,6 +2117,7 @@
           <button class="btn sm icon ghost upd-x" title="Plus tard">${icon("x")}</button></div>
         <div class="upd-notes"></div>
         <div class="meter" hidden><i style="width:0"></i></div>
+        <div class="upd-cheer" hidden>${cheerBtn()}</div>
         <div class="upd-act"><button class="btn ghost upd-more">Nouveautés</button><button class="btn primary upd-go">${icon("download")}<span>Mettre à jour</span></button></div>
       </div>`);
       $(".upd-notes", el).textContent = (a.notes || "").replace(/\r/g, "").replace(/^#+\s*/gm, "").trim().slice(0, 1500) || "Pas de notes pour cette version.";
@@ -2079,6 +2136,7 @@
       : `Version actuelle : ${st.version}${mb}`;
     const meter = $(".meter", el);
     meter.hidden = !busy;
+    $(".upd-cheer", el).hidden = !busy;
     $("i", meter).style.width = (u.status === "installing" ? 100 : Math.round((u.progress || 0) * 100)) + "%";
     $(".upd-go", el).disabled = busy;
     $(".upd-x", el).style.visibility = busy ? "hidden" : "";

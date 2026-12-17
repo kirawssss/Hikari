@@ -14,7 +14,7 @@
   const speedOf = () => Math.max(0.1, Math.min(10, +S.speed || 1));
 
   const DEFAULTS = {
-    fit: "auto", posX: 50, posY: 50, speed: 1, volume: 0,
+    fit: "auto", posX: 50, posY: 50, speed: 1, volume: 0, motionBlur: 0.35,
     brightness: 1, saturation: 1, contrast: 1, hue: 0, blur: 0, vignette: 0.25,
     effect: "none", effectDensity: 0.5, effectSpeed: 1, effectColor: "",
     parallax: 0, kenburns: false, audioReact: 0,
@@ -223,7 +223,10 @@
         v.addEventListener("loadedmetadata", () => { try { v.currentTime = smooth ? t / k : t * k; } catch { } v.playbackRate = smooth ? 1 : speedOf(); }, { once: true });
         if (!paused) v.play().catch(() => { });
       }
-      setBlend(blendOn && !smooth && speedOf() < 0.95);
+      // slowed: fade between pictures (unless the smooth file already has them all), plus motion blur if wanted
+      const mb = Math.max(0, Math.min(1, +S.motionBlur || 0)), slowed = speedOf() < 0.95;
+      setBlend(slowed && ((blendOn && !smooth) || mb > 0));
+      if (layer.blend) { layer.blend.interp = blendOn; layer.blend.mb = mb; }
       if (layer.blend) { layer.blend.out.style.objectFit = v.style.objectFit; layer.blend.out.style.objectPosition = v.style.objectPosition; }
       layer.video.playbackRate = smooth ? 1 : speedOf();
       const vol = Math.max(0, Math.min(1, (S.volume || 0) * master));
@@ -257,7 +260,8 @@
     out.className = "blend";
     out.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0";
     const a = document.createElement("canvas"), b = document.createElement("canvas");
-    const B = { out, g: out.getContext("2d"), a, b, ga: a.getContext("2d"), gb: b.getContext("2d"), have: 0, at: 0, gap: 0, stop: false };
+    const m = document.createElement("canvas");
+    const B = { out, g: out.getContext("2d"), a, b, ga: a.getContext("2d"), gb: b.getContext("2d"), m, gm: m.getContext("2d"), have: 0, at: 0, gap: 0, stop: false, interp: true, mb: 0, fresh: true };
     const grab = () => {
       if (B.stop) return;
       if (v.videoWidth && v.videoHeight) {
@@ -265,7 +269,7 @@
         const sw = (screenEl.clientWidth || innerWidth) * d, sh = (screenEl.clientHeight || innerHeight) * d;
         const k = Math.min(1, Math.max(sw / v.videoWidth, sh / v.videoHeight));
         const w = Math.max(2, Math.round(v.videoWidth * k)), h = Math.max(2, Math.round(v.videoHeight * k));
-        if (out.width !== w || out.height !== h) { for (const c of [out, B.a, B.b]) { c.width = w; c.height = h; } B.have = 0; B.gap = 0; B.at = 0; }
+        if (out.width !== w || out.height !== h) { for (const c of [out, B.a, B.b, B.m]) { c.width = w; c.height = h; } B.have = 0; B.gap = 0; B.at = 0; B.fresh = true; }
         // the newest picture becomes the previous one, the new one is copied in
         [B.a, B.b] = [B.b, B.a]; [B.ga, B.gb] = [B.gb, B.ga];
         try { B.gb.drawImage(v, 0, 0, w, h); } catch { }
@@ -282,11 +286,19 @@
     kick();
   }
 
+  // Motion blur: each new screen picture is laid over the last one instead of replacing it, so what moves leaves a
+  // short soft trail and the steps between pictures melt together.
   function drawBlend(B) {
     if (B.have < 2 || !B.gap) return;
-    const t = Math.min(1, (performance.now() - B.at) / B.gap);
-    B.g.globalAlpha = 1; B.g.drawImage(B.a, 0, 0);
-    B.g.globalAlpha = t; B.g.drawImage(B.b, 0, 0);
+    const t = B.interp ? Math.min(1, (performance.now() - B.at) / B.gap) : 1;
+    const g = B.mb > 0 ? B.gm : B.g;
+    g.globalAlpha = 1; g.drawImage(t < 1 ? B.a : B.b, 0, 0);
+    if (t < 1) { g.globalAlpha = t; g.drawImage(B.b, 0, 0); }
+    if (B.mb > 0) {
+      B.g.globalAlpha = B.fresh ? 1 : 1 - B.mb * 0.75;
+      B.g.drawImage(B.m, 0, 0);
+      B.fresh = false;
+    }
   }
 
   // "auto": a picture shaped like the screen fills it; one of the other shape (a landscape video on a portrait

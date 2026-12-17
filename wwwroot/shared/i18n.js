@@ -221,6 +221,9 @@
     "Reculer": "Send backward", "Tout derrière": "Send to back", "Nom du calque": "Layer name", "Empêche de le déplacer par erreur": "Prevents moving it by mistake",
     "Cliquable sur le bureau": "Clickable on the desktop", "Désactive-le si le widget gêne tes icônes": "Turn it off if the widget gets in the way of your icons",
     "{0:d} widgets sélectionnés": "{0} widgets selected",
+    "Flou de mouvement au ralenti": "Motion blur when slowed", "Désactivé": "Off",
+    // 1.4.6 — cheer
+    "♡ Encourager la barre": "♡ Cheer the bar on", "Ça ne change rien à la barre, mais ça lui fait plaisir": "It changes nothing for the bar, but it makes it happy",
     // 1.4.6
     "Ralenti fluide": "Smooth slow motion", "Me le proposer": "Ask me", "Toujours": "Always", "Jamais": "Never", "Calculs": "Work",
     "Fondu entre les images": "Fade between frames", "En attendant (ou sans calcul), la vidéo passe en douceur d'une image à l'autre": "Meanwhile (or without the work), the video fades gently from one frame to the next",
