@@ -21,6 +21,8 @@ public sealed class WallpaperManager : IDisposable
     /// <summary>Raw audio spectrum message for the library page (widget studio).</summary>
     public event Action<string>? AudioForUi;
     public event Action? OpenUiRequested;
+    /// <summary>The WebView2 browser process is gone: the app must restart to show wallpapers again.</summary>
+    public event Action? BrowserLost;
     public Updater Updater { get; }
     private HashSet<string> _uiFeeds = new();
     private bool _uiAudio;
@@ -39,13 +41,14 @@ public sealed class WallpaperManager : IDisposable
     private readonly Dictionary<string, DateTime> _lastRotate = new();
     private readonly Dictionary<string, (float x, float y)> _lastMouse = new();
     private readonly ShellWatcher _shell;
-    private bool _rebuilding;
+    private bool _rebuilding, _rebuildAgain, _rebuildAgainFull;
     private DispatcherOperation? _pendingRebuild;
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
 
     public WallpaperManager(Library library)
     {
         Library = library;
+        Library.InUse = InUse;
         Settings = Json.Load(Paths.SettingsFile, () => new AppSettings());
 
         _streamTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(33) };
@@ -111,10 +114,15 @@ public sealed class WallpaperManager : IDisposable
             w.HitsChanged += UpdateHook;
             w.EditEnded += () => { UpdateHook(); UpdateStreaming(); StateChanged?.Invoke(); _occlusion?.Evaluate(allowHide: false); };
             w.HostCommand = SurfaceCommand;
+            w.PageReady += () => { LoadOn(w.MonitorId); PushFeeds(w); };
+            w.BrowserLost += () => BrowserLost?.Invoke();
             _windows[s.DeviceName] = w;
             await w.InitAsync(env);
             LoadOn(s.DeviceName);
         }
+        // a screen plugged in while paused (manually or by a game) or covered starts in the same state as the others
+        if (_occlusion != null) { _occlusion.Evaluate(allowHide: false); ApplyHidden(); }
+        await ApplyPauseAsync();
         StateChanged?.Invoke();
     }
 
@@ -124,7 +132,8 @@ public sealed class WallpaperManager : IDisposable
         _pendingRebuild = _dispatcher.InvokeAsync(async () =>
         {
             await Task.Delay(1500);
-            if (_rebuilding) return;
+            // a change during a rebuild is not dropped: it runs again right after
+            if (_rebuilding) { _rebuildAgain = true; _rebuildAgainFull |= !reattachOnly; return; }
             _rebuilding = true;
             try
             {
@@ -133,7 +142,11 @@ public sealed class WallpaperManager : IDisposable
                 else await BuildWindowsAsync();
             }
             catch (Exception e) { Paths.Log("Rebuild: " + e); }
-            finally { _rebuilding = false; }
+            finally
+            {
+                _rebuilding = false;
+                if (_rebuildAgain) { bool full = _rebuildAgainFull; _rebuildAgain = _rebuildAgainFull = false; ScheduleRebuild(reattachOnly: !full); }
+            }
         }, DispatcherPriority.Background);
     }
 
@@ -305,11 +318,20 @@ public sealed class WallpaperManager : IDisposable
         }
         if (startupChanged) Startup.Set(s.StartWithWindows);
         if (!s.GameMode && _gamePaused.Count > 0) { _gamePaused.Clear(); _ = ApplyPauseAsync(); }
-        Library.EnforceCache(s.CacheLimitMB, null, InUse());
+        if (Library.EnforceCache(s.CacheLimitMB)) Library.Save();
         StateChanged?.Invoke();
     }
 
-    public ISet<string> InUse() => _windows.Values.Select(w => w.CurrentItemId).Where(i => i != null).Cast<string>().ToHashSet();
+    public ISet<string> InUse()
+    {
+        var set = _windows.Values.Select(w => w.CurrentItemId).Where(i => i != null).Cast<string>().ToHashSet();
+        foreach (var a in Settings.Monitors.Values)
+        {
+            if (a.ItemId != null) set.Add(a.ItemId);
+            if (a.PlaylistId != null && Library.Playlists.FirstOrDefault(p => p.Id == a.PlaylistId) is { } pl) set.UnionWith(pl.ItemIds);
+        }
+        return set;
+    }
 
     public void SaveSettings() => Json.Save(Paths.SettingsFile, Settings);
 
@@ -368,13 +390,19 @@ public sealed class WallpaperManager : IDisposable
         bool mouse = active.Any(w => w.NeedsMouse && !w.IsHidden);
         Widgets.Data.SetWanted(active.SelectMany(w => w.Feeds).Concat(_uiFeeds));
         UpdateHook();
+        _audioWanted = audio;
         if (audio) _audio.Start(); else _audio.Stop();
         if (audio || mouse) { if (!_streamTimer.IsEnabled) _streamTimer.Start(); }
         else _streamTimer.Stop();
     }
 
+    private bool _audioWanted;
+    private int _streamTicks;
+
     private void StreamTick()
     {
+        // no output device at the moment (all unplugged): try again every few seconds
+        if (_audioWanted && !_audio.Running && ++_streamTicks % 90 == 0) _audio.Start();
         string? audioMsg = null;
         if (_audio.Running)
         {

@@ -1240,6 +1240,8 @@
     const m = e.data && e.data.hikariRenderer;
     if (!m || !e.source) return;
     const src = e.source;
+    // only our own preview / studio frames may talk to the host, never a page nested inside them (web wallpapers)
+    if (!liveFrames().some((f) => f.contentWindow === src)) return;
     if (m.t === "needs") { frameFeeds.set(src, { feeds: m.feeds || [], audio: !!m.audio }); pushFeeds(); }
     else if (m.t === "host") {
       if (m.cmd === "wSave") { const it = libById(m.args.itemId); if (it) it.widgets = m.args.widgets; }

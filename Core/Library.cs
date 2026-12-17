@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -15,6 +15,8 @@ public sealed class Library
     private List<WallpaperItem> _items;
     public List<Playlist> Playlists { get; }
     public event Action? Changed;
+    /// <summary>Items that must never be evicted from the cache: shown on a screen or in a playlist that is playing.</summary>
+    public Func<ISet<string>>? InUse { get; set; }
 
     public static readonly (string id, string title, JsonObject defaults)[] BuiltinShaders =
     {
@@ -203,6 +205,8 @@ public sealed class Library
         var name = item.Id + ext;
         var dest = Path.Combine(Paths.Items, name);
 
+        try
+        {
         using (var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
         {
             resp.EnsureSuccessStatusCode();
@@ -222,6 +226,13 @@ public sealed class Library
                 }
             }
             item.SizeBytes = read;
+        }
+        }
+        catch
+        {
+            // cancelled or failed: do not leave a half-written file behind
+            try { File.Delete(dest); } catch { }
+            throw;
         }
         item.LocalPath = "items/" + name;
 
@@ -297,15 +308,16 @@ public sealed class Library
     }
 
     /// <summary>Evicts least-recently-used downloaded items (never favourites, imports or the one just added).</summary>
-    public void EnforceCache(int limitMB, string? keepId = null, ISet<string>? inUse = null)
+    public bool EnforceCache(int limitMB, string? keepId = null, ISet<string>? inUse = null)
     {
-        if (limitMB <= 0) return;
+        if (limitMB <= 0) return false;
+        inUse ??= InUse?.Invoke();
         long limit = limitMB * 1024L * 1024L;
         List<WallpaperItem> victims;
         lock (_lock)
         {
             long total = _items.Where(i => i.Source is not "local" and not "builtin").Sum(i => i.SizeBytes);
-            if (total <= limit) return;
+            if (total <= limit) return false;
             victims = new();
             foreach (var i in _items.Where(i => i.Source is not "local" and not "builtin" && !i.Favorite && i.Id != keepId && (inUse == null || !inUse.Contains(i.Id)))
                                    .OrderBy(i => i.LastUsed))
@@ -315,7 +327,8 @@ public sealed class Library
             }
             foreach (var v in victims) _items.Remove(v);
         }
-        foreach (var v in victims) DeleteFiles(v);
+        foreach (var v in victims) { DeleteFiles(v); foreach (var p in Playlists) p.ItemIds.Remove(v.Id); }
+        return victims.Count > 0;
     }
 
     public long CacheBytes { get { lock (_lock) return _items.Where(i => i.Source is not "builtin").Sum(i => i.SizeBytes); } }

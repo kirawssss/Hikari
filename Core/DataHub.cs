@@ -89,6 +89,10 @@ public sealed class DataHub : IDisposable
         if (_slowCount % 900 == 0)
             foreach (var w in _wanted.Where(w => w.StartsWith("weather:"))) _ = WeatherAsync(w[8..], force: true);
         if (_wanted.Contains("media") || _wanted.Contains("lyrics")) _ = RefreshMediaAsync(); // cheap: only publishes real changes
+        // lyrics that failed (offline for a moment) are fetched again every 30 s instead of waiting for the next song
+        if (_slowCount % 30 == 0 && _wanted.Contains("lyrics") && _last.TryGetValue("lyrics", out var ly) && ly["status"]?.GetValue<string>() == "error"
+            && _last.TryGetValue("media", out var md))
+            _ = LyricsAsync(md);
     }
 
     // =====================================================================
@@ -97,7 +101,7 @@ public sealed class DataHub : IDisposable
     private GlobalSystemMediaTransportControlsSessionManager? _mgr;
     private GlobalSystemMediaTransportControlsSession? _session;
     private string _mediaKey = "";
-    private int _mediaBusy, _mediaAgain;
+    private int _mediaBusy, _mediaAgain, _coverTries;
     // Last position sent to the widgets, used to drop timeline noise and to confirm big jumps.
     private double _pubPos, _jumpPos;
     private DateTime _pubAt, _jumpAt;
@@ -191,15 +195,15 @@ public sealed class DataHub : IDisposable
             if (dur > 0) pos = Math.Clamp(pos, 0, dur);
 
             string? cover = null, accent = null;
+            if (key != _mediaKey) _coverTries = 0;
             if (key == _mediaKey && _last.TryGetValue("media", out var prev))
             {
                 cover = prev["cover"]?.GetValue<string>();
                 accent = prev["accent"]?.GetValue<string>();
             }
-            else if (props?.Thumbnail != null)
-            {
+            // players often send the title first and the artwork a moment later: keep asking for a few seconds
+            if (cover == null && props?.Thumbnail != null && _coverTries++ < 8)
                 (cover, accent) = await SaveCoverAsync(props.Thumbnail, key);
-            }
 
             var app = s.SourceAppUserModelId ?? "";
             var data = new JsonObject
@@ -580,8 +584,15 @@ public sealed class DataHub : IDisposable
                     var psi = new ProcessStartInfo(NvidiaSmi, "--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total,name,power.draw,fan.speed --format=csv,noheader,nounits")
                     { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
                     using var p = Process.Start(psi)!;
-                    var line = (await p.StandardOutput.ReadToEndAsync()).Split('\n')[0];
-                    await p.WaitForExitAsync();
+                    // a driver update can make nvidia-smi hang: never wait for it more than 5 s
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    string line;
+                    try
+                    {
+                        line = (await p.StandardOutput.ReadToEndAsync(cts.Token)).Split('\n')[0];
+                        await p.WaitForExitAsync(cts.Token);
+                    }
+                    catch (OperationCanceledException) { try { p.Kill(true); } catch { } throw; }
                     var parts = line.Split(',').Select(x => x.Trim()).ToArray();
                     double D(int i) => i < parts.Length && double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : -1;
                     o["gpu"] = D(0); o["gpuTemp"] = D(1);

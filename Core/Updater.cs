@@ -66,7 +66,8 @@ public sealed class Updater
     /// <summary>Raised (on the UI thread) once the new files are ready: the app must quit so they can be swapped in.</summary>
     public event Action? RestartRequested;
 
-    private sealed class State { public DateTime LastCheck { get; set; } }
+    private sealed class State { public DateTime LastCheck { get; set; } public DateTime LastAttempt { get; set; } }
+    private static readonly TimeSpan RetryAfterFailure = TimeSpan.FromMinutes(10);
 
     public Updater(Func<AppSettings> settings)
     {
@@ -77,7 +78,7 @@ public sealed class Updater
             _timer.Interval = TimeSpan.FromHours(1);
             if (!_settings().AutoUpdate) return;
             var st = Json.Load(StateFile, () => new State());
-            if (DateTime.UtcNow - st.LastCheck < CheckEvery) return;
+            if (DateTime.UtcNow - st.LastCheck < CheckEvery || DateTime.UtcNow - st.LastAttempt < RetryAfterFailure) return;
             await CheckAsync();
         };
     }
@@ -87,7 +88,8 @@ public sealed class Updater
     {
         if (!_settings().AutoUpdate || Status != "idle" && Status != "error") return;
         var st = Json.Load(StateFile, () => new State());
-        if (DateTime.UtcNow - st.LastCheck >= age) _ = CheckAsync();
+        // offline or refused by GitHub: do not ask again at every window opening
+        if (DateTime.UtcNow - st.LastCheck >= age && DateTime.UtcNow - st.LastAttempt >= RetryAfterFailure) _ = CheckAsync();
     }
 
     public void Start()
@@ -125,6 +127,9 @@ public sealed class Updater
     {
         if (Status is "downloading" or "installing") return Available;
         Status = "checking"; Error = null; Raise();
+        var state = Json.Load(StateFile, () => new State());
+        state.LastAttempt = DateTime.UtcNow;
+        Json.Save(StateFile, state);
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -133,7 +138,8 @@ public sealed class Updater
             res.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cts.Token));
             var r = doc.RootElement;
-            Json.Save(StateFile, new State { LastCheck = DateTime.UtcNow });
+            state.LastCheck = DateTime.UtcNow;
+            Json.Save(StateFile, state);
 
             var tag = r.GetProperty("tag_name").GetString() ?? "";
             if (Compare(tag, CurrentVersion) <= 0) { Available = null; return null; }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
@@ -24,6 +24,11 @@ public sealed class AudioAnalyzer : IDisposable
     private int _sampleRate = 48000;
 
     public bool Running => _capture != null;
+    // the capture follows the default output device: a headset plugged in or a device switch moves it there
+    private MMDeviceEnumerator? _enum;
+    private string? _deviceId;
+    private volatile bool _stopped;
+    private int _watch;
 
     public AudioAnalyzer()
     {
@@ -35,11 +40,14 @@ public sealed class AudioAnalyzer : IDisposable
         if (_capture != null) return;
         try
         {
+            _enum ??= new MMDeviceEnumerator();
+            using (var dev = _enum.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia)) _deviceId = dev.ID;
+            _stopped = false;
             _capture = new WasapiLoopbackCapture();
             _channels = _capture.WaveFormat.Channels;
             _sampleRate = _capture.WaveFormat.SampleRate;
             _capture.DataAvailable += OnData;
-            _capture.RecordingStopped += (_, _) => { };
+            _capture.RecordingStopped += (_, _) => _stopped = true; // device unplugged or reset
             _capture.StartRecording();
         }
         catch (Exception e)
@@ -76,8 +84,21 @@ public sealed class AudioAnalyzer : IDisposable
     }
 
     /// <summary>Compute the current spectrum. Call at the UI rate (~30 Hz).</summary>
+    /// <summary>Restarts the capture on the new device when the default output changed or the old one went away.</summary>
+    private void Watch()
+    {
+        if (_capture == null || ++_watch % 30 != 0 && !_stopped) return;
+        string? now = null;
+        try { using var d = _enum!.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia); now = d.ID; } catch { }
+        if (!_stopped && (now == null || now == _deviceId)) return;
+        Paths.Log("Audio: output changed, capture restarted");
+        Stop();
+        Start();
+    }
+
     public (float[] bands, float bass, float mid, float high) Sample()
     {
+        Watch();
         lock (_lock)
         {
             for (int i = 0; i < FftSize; i++)
@@ -150,5 +171,5 @@ public sealed class AudioAnalyzer : IDisposable
         }
     }
 
-    public void Dispose() => Stop();
+    public void Dispose() { Stop(); try { _enum?.Dispose(); } catch { } }
 }

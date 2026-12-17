@@ -28,12 +28,16 @@ internal sealed class WallpaperWindow : Form
     public event Action? NeedsChanged;
     public event Action? EditEnded;
     public event Action? HitsChanged;
+    /// <summary>The page (re)started and is ready: it needs its wallpaper and state again.</summary>
+    public event Action? PageReady;
+    /// <summary>The shared browser process died: only a restart of Hikari brings the surfaces back.</summary>
+    public event Action? BrowserLost;
     /// <summary>Command from the page (presets, save…): cmd, args → result.</summary>
     public Func<string, JsonElement, WallpaperWindow, Task<object?>>? HostCommand;
 
     private readonly WebView2 _web;
-    private readonly TaskCompletionSource _ready = new();
-    private string? _pendingLoad;
+    private TaskCompletionSource _ready = new();
+    private long _lastReload;
 
     public WallpaperWindow(string monitorId, Rectangle bounds)
     {
@@ -74,6 +78,7 @@ internal sealed class WallpaperWindow : Form
         var core = _web.CoreWebView2;
         WebSetup.Configure(core, isUi: false);
         core.WebMessageReceived += (_, e) => OnMessage(e.WebMessageAsJson);
+        core.ProcessFailed += OnProcessFailed;
         core.Navigate($"https://{Paths.AppHost}/renderer/renderer.html");
     }
 
@@ -88,7 +93,9 @@ internal sealed class WallpaperWindow : Form
             {
                 case "ready":
                     _ready.TrySetResult();
-                    if (_pendingLoad != null) { Post(_pendingLoad); _pendingLoad = null; }
+                    // a fresh page knows nothing: give it its pause state, then the wallpaper (sent by the manager)
+                    if (_rendererPaused) Post("{\"t\":\"pause\"}");
+                    PageReady?.Invoke();
                     break;
 
                 case "needs":
@@ -138,15 +145,33 @@ internal sealed class WallpaperWindow : Form
         catch (Exception e) { Paths.Log("Surface msg: " + e.Message); }
     }
 
+    /// <summary>Sends a message to the page. Before the page is ready nothing is sent: on "ready" the manager sends
+    /// the current wallpaper again, built from the state at that moment, so nothing set in between is lost.</summary>
     public void Post(string json)
     {
-        if (_web.CoreWebView2 == null || !_ready.Task.IsCompleted)
-        {
-            // Only the latest "load" matters before the page is ready.
-            if (json.Contains("\"t\":\"load\"")) _pendingLoad = json;
-            return;
-        }
+        if (_web.CoreWebView2 == null || !_ready.Task.IsCompleted) return;
         try { _web.CoreWebView2.PostWebMessageAsJson(json); } catch { }
+    }
+
+    /// <summary>A crashed or frozen page is reloaded (and gets its wallpaper back through "ready").</summary>
+    private void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
+    {
+        Paths.Log($"Surface {MonitorId}: {e.ProcessFailedKind} ({e.Reason})");
+        switch (e.ProcessFailedKind)
+        {
+            case CoreWebView2ProcessFailedKind.BrowserProcessExited:
+                BrowserLost?.Invoke();
+                return;
+            case CoreWebView2ProcessFailedKind.RenderProcessExited:
+            case CoreWebView2ProcessFailedKind.RenderProcessUnresponsive:
+            case CoreWebView2ProcessFailedKind.GpuProcessExited:
+                // GPU restarts lose the WebGL contexts of shaders and particles: a reload draws everything again
+                if (Environment.TickCount64 - _lastReload < 5000) return; // several surfaces report the same GPU crash
+                _lastReload = Environment.TickCount64;
+                _ready = new TaskCompletionSource();
+                BeginInvoke(new Action(() => { try { _web.CoreWebView2?.Reload(); } catch (Exception ex) { Paths.Log("Reload: " + ex.Message); } }));
+                return;
+        }
     }
 
     public void Reposition(Rectangle bounds)

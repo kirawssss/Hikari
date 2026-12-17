@@ -353,7 +353,12 @@
   }
 
   if (host) host.addEventListener("message", (e) => onMessage(e.data));
-  window.addEventListener("message", (e) => { if (e.data && e.data.hikariHost) onMessage(e.data.hikariHost); });
+  // Commands only come from Hikari: the native host on the desktop, or the library page that embeds this preview.
+  // A web wallpaper or an HTML widget runs in a child frame here and must never be able to drive the renderer.
+  window.addEventListener("message", (e) => {
+    if (host || window.parent === window || e.source !== window.parent) return;
+    if (e.data && e.data.hikariHost) onMessage(e.data.hikariHost);
+  });
   if (PREVIEW || STUDIO) {
     window.addEventListener("mousemove", (e) => { const r = screenEl.getBoundingClientRect(); mouse.tx = (e.clientX - r.left) / r.width; mouse.ty = (e.clientY - r.top) / r.height; });
   }

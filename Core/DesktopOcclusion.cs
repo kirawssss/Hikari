@@ -190,25 +190,6 @@ internal sealed class DesktopOcclusion : IDisposable
         return Cover.Opaque;
     }
 
-    private static bool _translucent;
-    private static long _translucentAt;
-    private static bool TaskbarIsTranslucent()
-    {
-        if (Environment.TickCount64 - _translucentAt < 30000) return _translucent;
-        _translucentAt = Environment.TickCount64;
-        return _translucent = ReadTranslucent();
-    }
-
-    private static bool ReadTranslucent()
-    {
-        try
-        {
-            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            return k?.GetValue("EnableTransparency") is not int v || v != 0;
-        }
-        catch { return true; }
-    }
-
     public void Dispose()
     {
         foreach (var h in _hooks) if (h != IntPtr.Zero) UnhookWinEvent(h);

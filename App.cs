@@ -57,6 +57,7 @@ public sealed class App : Application
         else if (e.Args.Contains("--update-failed")) _mgr.Updater.JustUpdated = "failed";
         _mgr.Updater.Changed += OnUpdateChanged;
         _mgr.Updater.RestartRequested += Quit;
+        _mgr.BrowserLost += () => Dispatcher.InvokeAsync(RestartAfterCrash);
         CreateTray();
 
         // Another launch asks us to show the window.
@@ -159,6 +160,19 @@ public sealed class App : Application
         _window.Topmost = true; _window.Topmost = false;
         _window.Focus();
     }
+
+    private bool _restarting;
+    /// <summary>The browser engine died (driver crash, killed process…): start a fresh Hikari instead of showing black screens.
+    /// Only once per run, and not right after start, so a broken setup cannot loop.</summary>
+    private void RestartAfterCrash()
+    {
+        if (_restarting || Environment.TickCount64 - _startedAt < 60000) return;
+        _restarting = true;
+        var exe = Environment.ProcessPath;
+        Quit();
+        if (exe != null) try { System.Diagnostics.Process.Start(exe, "--background"); } catch (Exception e) { Paths.Log("Restart: " + e.Message); }
+    }
+    private readonly long _startedAt = Environment.TickCount64;
 
     private void Quit()
     {
