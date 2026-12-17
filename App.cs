@@ -78,6 +78,7 @@ public sealed class App : Application
         }
 
         if (!e.Args.Contains("--background")) ShowWindow();
+        _ = System.Threading.Tasks.Task.Run(Hikari.Core.Startup.EnsureShortcut);
         if (e.Args.Contains("--check-update")) _ = _mgr.Updater.CheckAsync();
     }
 
