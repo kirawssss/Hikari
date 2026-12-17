@@ -1133,12 +1133,6 @@
     const search = h(`<label class="search glass" style="min-width:220px;max-width:320px">${icon("search")}<input placeholder="Filtrer…" value="${esc(st.libQuery)}"></label>`);
     $("input", search).addEventListener("input", debounce((e) => { st.libQuery = e.target.value.trim().toLowerCase(); renderLibGrid(); }, 200));
     tb.appendChild(search);
-    if (d.source !== "catalog") {
-      const n = filterCount(d);
-      const fb = h(`<button class="btn ${n ? "primary" : ""}" style="height:44px;border-radius:16px" aria-haspopup="dialog">${icon("filter")}<span>Filtres${n ? " · " + n : ""}</span></button>`);
-      fb.onclick = () => openFilters(fb, () => { resetDiscover(); render(); });
-      tb.appendChild(fb);
-    }
     tb.appendChild(h(`<div class="grow"></div>`));
     const imp = h(`<button class="btn primary">${icon("upload")}<span>Importer des fichiers</span></button>`);
     imp.onclick = () => doImport({});
