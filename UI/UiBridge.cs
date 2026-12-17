@@ -112,6 +112,7 @@ internal sealed class UiBridge : IDisposable
         switch (cmd)
         {
             case "getState":
+                _mgr.Updater.CheckIfStale(TimeSpan.FromMinutes(5));
                 return new
                 {
                     settings = _mgr.Settings,

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -33,7 +33,8 @@ public sealed class Updater
 {
     public const string Repo = "kirawssss/Hikari";
     private const string AssetSuffix = "-win-x64.zip";
-    private static readonly TimeSpan CheckEvery = TimeSpan.FromHours(20);
+    // GitHub allows 60 anonymous API calls an hour per address: hourly checks plus one when the window opens stay far below.
+    private static readonly TimeSpan CheckEvery = TimeSpan.FromMinutes(55);
 
     private static readonly HttpClient Http = CreateHttp();
     private static HttpClient CreateHttp()
@@ -79,6 +80,14 @@ public sealed class Updater
             if (DateTime.UtcNow - st.LastCheck < CheckEvery) return;
             await CheckAsync();
         };
+    }
+
+    /// <summary>Checks now unless a check already ran in the last few minutes (used when the window opens).</summary>
+    public void CheckIfStale(TimeSpan age)
+    {
+        if (!_settings().AutoUpdate || Status != "idle" && Status != "error") return;
+        var st = Json.Load(StateFile, () => new State());
+        if (DateTime.UtcNow - st.LastCheck >= age) _ = CheckAsync();
     }
 
     public void Start()

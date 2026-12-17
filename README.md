@@ -14,7 +14,7 @@ Fonds d'écran animés pour Windows : vidéos, illustrations anime animées, pag
 - **Paroles** synchronisées via [LRCLIB](https://lrclib.net), ou tes propres fichiers `.lrc`.
 - **Mode jeu** : rendu gelé dès qu'une app passe en plein écran.
 - **Interface** en verre liquide, avec un fond « graphe » animé qui suit la souris.
-- **Mises à jour** : Hikari regarde une fois par jour s'il existe une nouvelle release sur GitHub et propose de l'installer en un clic (désactivable dans les réglages).
+- **Mises à jour** : Hikari regarde au démarrage, à l'ouverture de la fenêtre et toutes les heures s'il existe une nouvelle release sur GitHub et propose de l'installer en un clic (désactivable dans les réglages).
 
 ## Prérequis
 

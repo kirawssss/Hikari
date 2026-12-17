@@ -1,4 +1,4 @@
-// Hikari — library UI.
+﻿// Hikari — library UI.
 (() => {
   "use strict";
 
@@ -1460,7 +1460,7 @@
       } catch (e) { toast(e.message, "err"); }
     };
     upd.append(updLine,
-      line("Rechercher automatiquement", "Une fois par jour, Hikari regarde s'il existe une nouvelle version sur GitHub. Rien n'est installé sans ton accord.", toggle(S.autoUpdate !== false, (v) => { S.autoUpdate = v; saveSettings(); })));
+      line("Rechercher automatiquement", "Au démarrage, à chaque ouverture et toutes les heures, Hikari regarde s'il existe une nouvelle version sur GitHub. Rien n'est installé sans ton accord.", toggle(S.autoUpdate !== false, (v) => { S.autoUpdate = v; saveSettings(); })));
 
     const about = card("sparkles", "À propos");
     about.append(h(`<div style="display:flex;gap:14px;align-items:center"><img src="../icon.png" width="54" height="54" style="border-radius:16px;box-shadow:0 10px 30px -10px rgba(139,92,246,.9)" alt=""><div><b style="font-size:16px">Hikari ${esc(st.version || "")}</b><br><small style="color:var(--ink-3)">Moteur de fonds d'écran animés. Vidéos, images animées, pages web, shaders GPU et réaction à la musique.</small></div></div>`));
