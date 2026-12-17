@@ -1,0 +1,182 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace Hikari.Core;
+
+/// <summary>Widget layouts, presets and the commands shared by the library page and the desktop editor.</summary>
+public sealed class WidgetService
+{
+    private readonly WallpaperManager _mgr;
+    public List<WidgetPreset> Presets { get; }
+    public DataHub Data { get; } = new();
+
+    /// <summary>itemId, widgets, origin (null = library page).</summary>
+    public event Action<string, JsonArray, object?>? LayoutChanged;
+    public event Action? PresetsChanged;
+
+    public WidgetService(WallpaperManager mgr)
+    {
+        _mgr = mgr;
+        Presets = Json.Load(Paths.PresetsFile, () => new List<WidgetPreset>());
+    }
+
+    private void SavePresets() { Json.Save(Paths.PresetsFile, Presets); PresetsChanged?.Invoke(); }
+
+    public JsonArray LayoutFor(WallpaperItem item) =>
+        (item.Widgets ?? _mgr.Settings.DefaultWidgets ?? new JsonArray()).DeepClone().AsArray();
+
+    public bool HasOwnLayout(WallpaperItem item) => item.Widgets != null;
+
+    public object LibrarySummary() => _mgr.Library.All.OrderByDescending(i => i.Added).Select(i => new
+    {
+        i.Id, i.Title, i.Type, i.ShaderId,
+        thumbUrl = i.Thumb == null ? null : i.Thumb.StartsWith("http") ? i.Thumb : Paths.MediaUrl(i.Thumb),
+        hasWidgets = i.Widgets is { Count: > 0 },
+    }).ToList();
+
+    private static JsonArray FreshIds(JsonArray widgets)
+    {
+        var copy = widgets.DeepClone().AsArray();
+        foreach (var w in copy.OfType<JsonObject>()) w["id"] = Guid.NewGuid().ToString("N")[..8];
+        return copy;
+    }
+
+    public void SaveLayout(string itemId, JsonArray widgets, object? origin)
+    {
+        var item = _mgr.Library.Get(itemId) ?? throw new InvalidOperationException("Fond introuvable");
+        item.Widgets = widgets.DeepClone().AsArray();
+        _mgr.Library.Save();
+        LayoutChanged?.Invoke(itemId, LayoutFor(item), origin);
+    }
+
+    /// <summary>Commands coming from the library page (UiBridge) or a wallpaper surface in edit mode.</summary>
+    public async Task<object?> HandleAsync(string cmd, JsonElement a, object? origin, IWin32Window? owner, Func<List<string>?>? pickImage)
+    {
+        switch (cmd)
+        {
+            case "wSave":
+                SaveLayout(Str(a, "itemId"), Arr(a, "widgets"), origin);
+                return null;
+
+            case "wLayout":
+            {
+                var item = _mgr.Library.Get(Str(a, "itemId")) ?? throw new InvalidOperationException("Fond introuvable");
+                return new { widgets = LayoutFor(item), own = HasOwnLayout(item) };
+            }
+
+            case "wPresets":
+                return PresetsJson();
+
+            case "wPresetSave":
+            {
+                var p = new WidgetPreset { Name = Str(a, "name", "Mon preset"), Widgets = Arr(a, "widgets") };
+                var id = Str(a, "id");
+                var existing = id.Length > 0 ? Presets.FirstOrDefault(x => x.Id == id) : null;
+                if (existing != null) { existing.Name = p.Name; existing.Widgets = p.Widgets; }
+                else Presets.Insert(0, p);
+                SavePresets();
+                return PresetsJson();
+            }
+
+            case "wPresetDelete":
+                Presets.RemoveAll(x => x.Id == Str(a, "id"));
+                SavePresets();
+                return PresetsJson();
+
+            case "wPresetApply":
+            {
+                // Copies a layout onto other wallpapers: "replace" swaps their widgets, "add" puts them on top.
+                var widgets = Arr(a, "widgets");
+                var mode = Str(a, "mode", "replace");
+                IEnumerable<WallpaperItem> targets = Str(a, "scope") switch
+                {
+                    "all" => _mgr.Library.All,
+                    "favorites" => _mgr.Library.All.Where(i => i.Favorite),
+                    _ => a.TryGetProperty("itemIds", out var ids) && ids.ValueKind == JsonValueKind.Array
+                        ? ids.EnumerateArray().Select(x => _mgr.Library.Get(x.GetString() ?? "")).Where(x => x != null).Cast<WallpaperItem>()
+                        : Enumerable.Empty<WallpaperItem>(),
+                };
+                int n = 0;
+                foreach (var item in targets.ToList())
+                {
+                    var next = mode == "add" ? LayoutFor(item) : new JsonArray();
+                    foreach (var w in FreshIds(widgets)) next.Add(w!.DeepClone());
+                    item.Widgets = next;
+                    LayoutChanged?.Invoke(item.Id, LayoutFor(item), null);
+                    n++;
+                }
+                _mgr.Library.Save();
+                return new { count = n };
+            }
+
+            case "wSetDefault":
+            {
+                _mgr.Settings.DefaultWidgets = a.TryGetProperty("widgets", out var w) && w.ValueKind == JsonValueKind.Array
+                    ? JsonNode.Parse(w.GetRawText())!.AsArray() : null;
+                _mgr.SaveSettings();
+                foreach (var item in _mgr.Library.All.Where(i => i.Widgets == null))
+                    LayoutChanged?.Invoke(item.Id, LayoutFor(item), null);
+                return null;
+            }
+
+            case "wClear":
+            {
+                // Back to the default layout.
+                var item = _mgr.Library.Get(Str(a, "itemId")) ?? throw new InvalidOperationException("Fond introuvable");
+                item.Widgets = null;
+                _mgr.Library.Save();
+                LayoutChanged?.Invoke(item.Id, LayoutFor(item), null);
+                return new { widgets = LayoutFor(item), own = false };
+            }
+
+            case "wLibrary":
+                return LibrarySummary();
+
+            case "wAction":
+                if (a.TryGetProperty("action", out var act)) await Data.ExecuteAsync(JsonNode.Parse(act.GetRawText()));
+                return null;
+
+            case "wPickImage":
+            {
+                List<string>? files = pickImage?.Invoke();
+                if (files == null)
+                {
+                    using var dlg = new OpenFileDialog
+                    {
+                        Title = "Choisir une image, un GIF ou une vidéo courte",
+                        Filter = "Images et GIF|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.svg;*.apng;*.avif;*.webm;*.mp4|Tous les fichiers|*.*",
+                    };
+                    files = dlg.ShowDialog(owner) == DialogResult.OK ? new List<string> { dlg.FileName } : null;
+                }
+                if (files is not { Count: > 0 }) return null;
+                var src = files[0];
+                var name = Sources.StableId(src + File.GetLastWriteTimeUtc(src).Ticks) + Path.GetExtension(src).ToLowerInvariant();
+                var dest = Path.Combine(Paths.WidgetMedia, name);
+                if (!File.Exists(dest)) File.Copy(src, dest);
+                return new { url = Paths.MediaUrl("widgets/" + name), name = Path.GetFileNameWithoutExtension(src) };
+            }
+
+            case "wLyricsFolder":
+                WebSetup.OpenExternal(DataHub.LyricsDir);
+                return null;
+
+            default:
+                throw new InvalidOperationException("Commande inconnue : " + cmd);
+        }
+    }
+
+    public List<object> PresetsJson() => Presets.Select(p => (object)new { p.Id, p.Name, p.Widgets, p.Created }).ToList();
+
+    private static string Str(JsonElement a, string name, string def = "") =>
+        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : def;
+
+    private static JsonArray Arr(JsonElement a, string name) =>
+        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array
+            ? JsonNode.Parse(v.GetRawText())!.AsArray() : new JsonArray();
+}

@@ -1,0 +1,392 @@
+// Hikari — wallpaper renderer. One instance per monitor (and one inside the library preview).
+(function () {
+  const params = new URLSearchParams(location.search);
+  const PREVIEW = params.has("preview");
+  const STUDIO = params.has("studio");
+  const host = window.chrome && window.chrome.webview && !PREVIEW && !STUDIO ? window.chrome.webview : null;
+  if (PREVIEW) document.body.classList.add("preview");
+  if (STUDIO) document.body.classList.add("studio");
+
+  const DEFAULTS = {
+    fit: "cover", posX: 50, posY: 50, speed: 1, volume: 0,
+    brightness: 1, saturation: 1, contrast: 1, hue: 0, blur: 0, vignette: 0.25,
+    effect: "none", effectDensity: 0.5, effectSpeed: 1, effectColor: "",
+    parallax: 0, kenburns: false, audioReact: 0,
+    visualizer: "none", vizColor: "#c084fc", vizPosition: 85, vizScale: 1,
+    intensity: 1,
+  };
+
+  const screenEl = document.getElementById("screen");
+  const wlayer = document.getElementById("wlayer");
+  const stage = document.getElementById("stage");
+  const fxCanvas = document.getElementById("fx");
+  const vizCanvas = document.getElementById("viz");
+  const vignette = document.getElementById("vignette");
+  const errEl = document.getElementById("err");
+  const effects = new HikariEffects(fxCanvas);
+  const viz = new HikariVisualizer(vizCanvas);
+
+  let S = Object.assign({}, DEFAULTS);
+  let item = null;
+  let layer = null;          // { el, media, type, shader?, video?, iframe?, dispose() }
+  let fps = 60, renderScale = 0.75;
+  let paused = false;
+  let raf = 0, lastFrame = 0, lastTick = 0, clock = 0;
+  const mouse = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 };
+  const audio = { b: new Array(48).fill(0), bass: 0, mid: 0, high: 0, sb: 0 };
+  let audioStamp = 0;
+
+  const send = (msg) => {
+    if (host) host.postMessage(msg);
+    else if ((PREVIEW || STUDIO) && window.parent !== window) window.parent.postMessage({ hikariRenderer: msg }, "*");
+  };
+
+  // ---------- host calls (answered by {t:"reply"}) ----------
+  let rid = 0;
+  const pending = new Map();
+  function call(cmd, args) {
+    return new Promise((res, rej) => {
+      const id = ++rid;
+      pending.set(id, { res, rej });
+      send({ t: "host", rid: id, cmd, args: args || {} });
+      setTimeout(() => { if (pending.has(id)) { pending.delete(id); rej(new Error("pas de réponse")); } }, 60000);
+    });
+  }
+
+  // ---------- widgets ----------
+  let persistTimer = 0;
+  const engine = new HikariWidgets.Engine(wlayer, {
+    action: (a) => call("wAction", { action: a }).catch(() => { }),
+    persist: () => { clearTimeout(persistTimer); persistTimer = setTimeout(() => saveWidgets(engine.list), 600); },
+    onChange: () => { scheduleHits(); if (window.HikariEditor) HikariEditor.changed(); },
+    noEnter: false,
+  });
+  function saveWidgets(list) {
+    if (!item || !item.id) return;
+    call("wSave", { itemId: item.id, widgets: JSON.parse(JSON.stringify(list)) }).catch((e) => console.warn(e));
+  }
+  let hitTimer = 0, lastHits = "";
+  function scheduleHits() { if (!hitTimer) hitTimer = setTimeout(sendHits, 120); }
+  function sendHits() {
+    hitTimer = 0;
+    if (!host) return;
+    const dpr = window.devicePixelRatio || 1;
+    const rects = editing() ? [] : engine.hitRects().map((r) => r.map((v) => Math.round(v * dpr)));
+    const k = JSON.stringify(rects);
+    if (k === lastHits) return;
+    lastHits = k;
+    send({ t: "hits", rects });
+  }
+  setInterval(() => { if (!paused) sendHits(); }, 2000);
+  const editing = () => !!(window.HikariEditor && HikariEditor.active());
+  let fitRect = null;
+  function fit(r) {
+    fitRect = r;
+    Object.assign(screenEl.style, r ? { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" } : { left: "0", top: "0", width: "100%", height: "100%" });
+    size();
+  }
+  const R = {
+    get screen() { return screenEl; },
+    get eng() { return engine; },
+    fit, call,
+    save: (list) => saveWidgets(list),
+    done: () => { if (host) send({ t: "editDone" }); else send({ t: "editDone" }); },
+    announce: () => { announceNeeds(); scheduleHits(); kick(); },
+  };
+
+  // ---------- sizing ----------
+  function size() {
+    const w = screenEl.clientWidth || window.innerWidth, h = screenEl.clientHeight || window.innerHeight, dpr = window.devicePixelRatio || 1;
+    engine.setUnit(Math.min(w, h) / 1080);
+    effects.resize(Math.round(w * dpr), Math.round(h * dpr));
+    viz.resize(Math.round(w * dpr), Math.round(h * dpr));
+    if (layer && layer.shader) layer.shader.resize(w * dpr * renderScale, h * dpr * renderScale);
+  }
+  window.addEventListener("resize", () => { size(); kick(); scheduleHits(); });
+
+  // ---------- layers ----------
+  function makeLayer(it) {
+    const el = document.createElement("div");
+    el.className = "layer";
+    const media = document.createElement("div");
+    media.className = "media";
+    el.appendChild(media);
+    const L = { el, media, type: it.type, ready: null, dispose() { } };
+
+    if (it.type === "video") {
+      const v = document.createElement("video");
+      v.src = it.url; v.loop = true; v.muted = true; v.playsInline = true; v.autoplay = true;
+      v.preload = "auto"; v.disablePictureInPicture = true;
+      media.appendChild(v);
+      L.video = v;
+      L.ready = new Promise((res) => {
+        v.addEventListener("playing", res, { once: true });
+        v.addEventListener("error", () => { showError("Vidéo illisible (codec non pris en charge ?)"); res(); }, { once: true });
+        setTimeout(res, 4000);
+      });
+      v.play().catch(() => { });
+      L.dispose = () => { v.pause(); v.removeAttribute("src"); v.load(); };
+    } else if (it.type === "image") {
+      const img = document.createElement("img");
+      img.decoding = "async";
+      img.src = it.url;
+      media.appendChild(img);
+      L.img = img;
+      L.ready = img.decode().catch(() => showError("Image illisible"));
+    } else if (it.type === "html") {
+      const f = document.createElement("iframe");
+      f.src = it.url;
+      f.setAttribute("sandbox", "allow-scripts allow-same-origin");
+      f.setAttribute("allow", "autoplay");
+      media.appendChild(f);
+      L.iframe = f;
+      L.ready = new Promise((res) => { f.addEventListener("load", res, { once: true }); setTimeout(res, 3000); });
+      L.dispose = () => { f.src = "about:blank"; };
+    } else if (it.type === "shader") {
+      const c = document.createElement("canvas");
+      media.appendChild(c);
+      try {
+        L.shader = new ShaderCanvas(c);
+        L.shader.setShader(it.shaderId);
+        L.shaderDef = HIKARI_SHADERS[it.shaderId];
+      } catch (e) { showError(String(e.message || e)); }
+      L.ready = Promise.resolve();
+      L.dispose = () => L.shader && L.shader.destroy();
+    }
+    return L;
+  }
+
+  async function load(it, settings) {
+    errEl.textContent = "";
+    item = it;
+    S = Object.assign({}, DEFAULTS, settings || {});
+    const next = makeLayer(it);
+    stage.appendChild(next.el);
+    const prev = layer;
+    layer = next;
+    size();
+    applySettings();
+    kick();
+    await next.ready;
+    requestAnimationFrame(() => next.el.classList.add("in"));
+    if (prev) setTimeout(() => { prev.dispose(); prev.el.remove(); }, 950);
+    if (paused) pauseMedia();
+  }
+
+  function showError(msg) { errEl.textContent = msg; }
+
+  // ---------- settings ----------
+  function applySettings() {
+    if (!layer) return;
+    const m = layer.media;
+    const filters = [];
+    if (S.brightness !== 1) filters.push(`brightness(${S.brightness})`);
+    if (S.saturation !== 1) filters.push(`saturate(${S.saturation})`);
+    if (S.contrast !== 1) filters.push(`contrast(${S.contrast})`);
+    if (S.hue && layer.type !== "shader") filters.push(`hue-rotate(${S.hue}deg)`);
+    if (S.blur > 0) filters.push(`blur(${S.blur}px)`);
+    m.style.filter = filters.join(" ");
+    const fitEl = layer.video || layer.img;
+    if (fitEl) {
+      fitEl.style.objectFit = S.fit === "contain" ? "contain" : S.fit === "fill" ? "fill" : "cover";
+      fitEl.style.objectPosition = `${S.posX}% ${S.posY}%`;
+    }
+    if (layer.video) {
+      layer.video.playbackRate = Math.max(0.1, Math.min(4, S.speed || 1));
+      const vol = Math.max(0, Math.min(1, S.volume || 0));
+      layer.video.muted = vol === 0 || PREVIEW;
+      layer.video.volume = vol;
+    }
+    vignette.style.setProperty("--v", String(S.vignette ?? 0.25));
+    effects.configure(S);
+    viz.configure(S);
+    if (!viz.active) viz.g.clearRect(0, 0, vizCanvas.width, vizCanvas.height);
+    m.style.transform = "";
+    announceNeeds();
+    kick();
+  }
+
+  function announceNeeds() {
+    const t = layer ? layer.type : "";
+    const needsAudio = (S.audioReact > 0) || S.visualizer !== "none" || t === "html";
+    const needsMouse = S.parallax > 0 || t === "html" || (t === "shader" && !!(layer && layer.shaderDef && layer.shaderDef.mouse)) || S.effect === "fireflies";
+    send({ t: "needs", audio: needsAudio || engine.needsAudio(), mouse: needsMouse || engine.needsMouse(), feeds: engine.feeds() });
+  }
+
+  // ---------- animation loop (only runs when something actually animates) ----------
+  function wantsLoop() {
+    if (paused) return false;
+    if (engine.wantsFrame()) return true;
+    if (!layer) return false;
+    return layer.type === "shader" || S.parallax > 0 || S.kenburns || effects.active || viz.active || S.audioReact > 0;
+  }
+
+  function kick() {
+    if (!raf && wantsLoop()) { lastFrame = 0; lastTick = performance.now(); raf = requestAnimationFrame(loop); }
+  }
+
+  function loop(now) {
+    raf = 0;
+    if (!wantsLoop()) return;
+    raf = requestAnimationFrame(loop);
+    const minDelta = fps > 0 ? 1000 / fps - 1.5 : 0;
+    if (lastFrame && now - lastFrame < minDelta) return;
+    lastFrame = now;
+    const dt = Math.min(0.1, (now - lastTick) / 1000);
+    lastTick = now;
+    engine.mouse.x = mouse.x; engine.mouse.y = mouse.y;
+    if (!layer) { engine.bg = null; engine.frame(dt); return; }
+    clock += dt * (layer.type === "shader" ? (S.speed || 1) : 1);
+
+    // ease mouse & audio
+    mouse.x += (mouse.tx - mouse.x) * Math.min(1, dt * 4);
+    mouse.y += (mouse.ty - mouse.y) * Math.min(1, dt * 4);
+    if (performance.now() - audioStamp > 400) { audio.bass *= 0.9; audio.mid *= 0.9; audio.high *= 0.9; for (let i = 0; i < 48; i++) audio.b[i] *= 0.9; }
+    audio.sb += (audio.bass - audio.sb) * Math.min(1, dt * 12);
+    const ar = S.audioReact || 0;
+    const a = { bass: audio.sb * ar, mid: audio.mid * ar, high: audio.high * ar };
+
+    // media transform: parallax + ken burns + bass pulse
+    if (layer.type !== "html") {
+      let scale = 1, tx = 0, ty = 0;
+      if (S.parallax > 0) {
+        scale += S.parallax * 0.08;
+        tx = -(mouse.x - 0.5) * S.parallax * 60;
+        ty = -(mouse.y - 0.5) * S.parallax * 40;
+      }
+      if (S.kenburns) {
+        scale += 0.06 + 0.04 * Math.sin(clock * 0.05);
+        tx += Math.sin(clock * 0.031) * 22;
+        ty += Math.cos(clock * 0.027) * 14;
+      }
+      scale += a.bass * 0.035;
+      if (scale !== 1 || tx || ty) layer.media.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+      // Widgets pinned to the wallpaper follow the same motion, relative to the resting framing
+      // (mouse centred, no beat) so the editor layout stays the reference.
+      const rest = 1 + (S.parallax > 0 ? S.parallax * 0.08 : 0) + (S.kenburns ? 0.06 : 0);
+      engine.bg = editing() ? null : { s: scale / rest, tx, ty };
+    } else engine.bg = null;
+    engine.frame(dt);
+    // clickable areas move with the wallpaper: keep the desktop hit-test current
+    if (engine.bg && now - (loop.hitAt || 0) > 300) { loop.hitAt = now; scheduleHits(); }
+
+    if (layer.shader) {
+      layer.shader.render(clock, mouse, a, (S.hue || 0) * Math.PI / 180, S.intensity ?? 1);
+    }
+    effects.frame(dt, mouse, { bass: audio.sb, mid: audio.mid, high: audio.high }, S.parallax || 0);
+    viz.frame(audio.b);
+  }
+
+  // ---------- pause ----------
+  function pauseMedia() {
+    if (!layer) return;
+    if (layer.video) layer.video.pause();
+    if (layer.iframe) try { layer.iframe.contentWindow.postMessage({ hikari: "pause" }, "*"); } catch { }
+  }
+
+  function setPaused(p) {
+    paused = p;
+    engine.pause(p && !editing());
+    if (p) { pauseMedia(); if (raf) cancelAnimationFrame(raf); raf = 0; }
+    else {
+      if (layer && layer.video) layer.video.play().catch(() => { });
+      if (layer && layer.iframe) try { layer.iframe.contentWindow.postMessage({ hikari: "resume" }, "*"); } catch { }
+      kick();
+    }
+  }
+
+  // ---------- messages ----------
+  function onMessage(m) {
+    if (!m || typeof m !== "object") return;
+    switch (m.t) {
+      case "load":
+        if (m.fps !== undefined) fps = m.fps;
+        if (m.renderScale) renderScale = m.renderScale;
+        load(m.item, m.settings);
+        engine.setLayout(Array.isArray(m.widgets) ? m.widgets : []);
+        announceNeeds();
+        break;
+      case "widgets":
+        if (item && m.itemId && m.itemId !== item.id) break;
+        if (editing()) HikariEditor.external(m.widgets || []);
+        else { engine.setLayout(m.widgets || [], { noEnter: true }); announceNeeds(); kick(); }
+        break;
+      case "data": engine.data(m.name, m.data); break;
+      case "reply": {
+        const p = pending.get(m.rid);
+        if (p) { pending.delete(m.rid); m.ok ? p.res(m.data) : p.rej(new Error(m.error || "erreur")); }
+        break;
+      }
+      case "presets": if (window.HikariEditor) HikariEditor.presets(m.presets); break;
+      case "edit":
+        if (m.on) {
+          if (m.widgets && (!item || !m.itemId || m.itemId === item.id)) engine.setLayout(m.widgets, { noEnter: true });
+          if (m.itemId && (!item || item.id !== m.itemId)) item = Object.assign({}, item || {}, { id: m.itemId });
+          engine.pause(false);
+          HikariEditor.start(R, m);
+          lastHits = ""; send({ t: "hits", rects: [] });
+        } else { HikariEditor.stop(); scheduleHits(); if (paused) engine.pause(true); }
+        kick();
+        break;
+      case "press": case "click": case "wheel": case "hover": deskPointer(m); break;
+      case "settings":
+        S = Object.assign({}, DEFAULTS, m.settings || {});
+        applySettings();
+        break;
+      case "fps":
+        fps = m.fps; if (m.renderScale) { renderScale = m.renderScale; size(); }
+        break;
+      case "pause": setPaused(true); break;
+      case "resume": setPaused(false); break;
+      case "audio":
+        audioStamp = performance.now();
+        audio.b = m.b; audio.bass = m.bass; audio.mid = m.mid; audio.high = m.high;
+        engine.setAudio(m);
+        if (layer && layer.iframe) try { layer.iframe.contentWindow.postMessage({ hikari: "audio", bands: m.b, bass: m.bass, mid: m.mid, high: m.high }, "*"); } catch { }
+        if (!raf) kick();
+        break;
+      case "mouse":
+        mouse.tx = m.x; mouse.ty = m.y;
+        if (layer && layer.iframe) try { layer.iframe.contentWindow.postMessage({ hikari: "mouse", x: m.x, y: m.y }, "*"); } catch { }
+        break;
+    }
+  }
+
+  if (host) host.addEventListener("message", (e) => onMessage(e.data));
+  window.addEventListener("message", (e) => { if (e.data && e.data.hikariHost) onMessage(e.data.hikariHost); });
+  if (PREVIEW || STUDIO) {
+    window.addEventListener("mousemove", (e) => { const r = screenEl.getBoundingClientRect(); mouse.tx = (e.clientX - r.left) / r.width; mouse.ty = (e.clientY - r.top) / r.height; });
+  }
+
+  // clicks forwarded from the desktop (physical pixels relative to this window)
+  let hoverEl = null;
+  function deskPointer(m) {
+    if (editing()) return;
+    const dpr = window.devicePixelRatio || 1;
+    const x = m.x / dpr, y = m.y / dpr;
+    const el = m.x < 0 ? null : document.elementFromPoint(x, y);
+    if (m.t === "hover") {
+      const h = el && el.closest ? el.closest("[data-act], button") : null;
+      if (h !== hoverEl) { hoverEl && hoverEl.classList.remove("hov"); hoverEl = h; h && h.classList.add("hov"); }
+      return;
+    }
+    if (!el) return;
+    if (m.t === "press") { const b = el.closest && el.closest("[data-act]"); if (b) { b.classList.remove("pressed"); void b.offsetWidth; } }
+    else if (m.t === "click") engine.act(el, { x, y });
+    else if (m.t === "wheel") engine.wheel(el, m.d);
+  }
+  // real clicks (library preview, studio test mode, desktop edit test mode)
+  document.addEventListener("click", (e) => {
+    if (editing() && !HikariEditor.testing()) return;
+    if (!e.target.closest || !e.target.closest("#wlayer")) return;
+    engine.act(e.target, { x: e.clientX, y: e.clientY });
+  });
+  document.addEventListener("wheel", (e) => {
+    if (editing() && !HikariEditor.testing()) return;
+    if (e.target.closest && e.target.closest("#wlayer")) engine.wheel(e.target, -e.deltaY);
+  }, { passive: true });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !paused) kick(); });
+
+  size();
+  send({ t: "ready" });
+})();

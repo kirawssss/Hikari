@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Hikari</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="booting">
+<!-- Liquid-glass refraction used by backdrop-filter on the main glass surfaces -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#f0abfc"/></linearGradient>
+  </defs>
+  <filter id="liquid" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.006 0.009" numOctaves="2" seed="11" result="n"/>
+    <feGaussianBlur in="n" stdDeviation="3" result="s"/>
+    <feDisplacementMap in="SourceGraphic" in2="s" scale="46" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <filter id="liquid-strong" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.012 0.02" numOctaves="1" seed="3" result="n"/>
+    <feGaussianBlur in="n" stdDeviation="2" result="s"/>
+    <feDisplacementMap in="SourceGraphic" in2="s" scale="70" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+
+<div id="bg" aria-hidden="true">
+  <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
+  <canvas id="graph"></canvas>
+  <div class="grain"></div>
+  <div id="spot"></div>
+</div>
+
+<header id="titlebar">
+  <div class="brand" data-drag>
+    <img src="../icon.png" alt="" class="logo">
+    <span class="name">Hikari</span>
+    <span class="kanji">光</span>
+  </div>
+  <div class="drag-space" data-drag></div>
+  <div id="target-picker" class="glass pill"></div>
+  <div class="win-buttons">
+    <button class="wbtn" data-win="minimize" title="Réduire"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+    <button class="wbtn" data-win="maximize" title="Agrandir"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1.5"/></svg></button>
+    <button class="wbtn close" data-win="close" title="Fermer (Hikari reste actif près de l'horloge)"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+  </div>
+</header>
+
+<aside id="sidebar" class="glass liquid">
+  <nav id="nav">
+    <div id="nav-blob"></div>
+  </nav>
+  <div id="now" class="now"></div>
+</aside>
+
+<main id="main"><div id="page"></div></main>
+
+<div id="drawer-scrim"></div>
+<aside id="drawer" class="glass liquid"></aside>
+<div id="modal-root"></div>
+<div id="toasts"></div>
+<div id="dropzone"><div class="dz-inner glass"><div class="dz-icon"></div><b>Dépose tes fichiers ici</b><span>Vidéos, images, GIF ou pages HTML</span></div></div>
+<canvas id="burst"></canvas>
+
+<script src="../shared/shaders.js"></script>
+<script src="icons.js"></script>
+<script src="graph.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

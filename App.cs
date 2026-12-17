@@ -1,0 +1,158 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Hikari.Core;
+using Hikari.UI;
+using Forms = System.Windows.Forms;
+
+namespace Hikari;
+
+public sealed class App : Application
+{
+    public static ImageSource? IconImage { get; private set; }
+
+    private Mutex? _mutex;
+    private EventWaitHandle? _showSignal;
+    private WallpaperManager? _mgr;
+    private Forms.NotifyIcon? _tray;
+    private Forms.ToolStripMenuItem? _pauseItem;
+    private MainWindow? _window;
+
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        Forms.Application.EnableVisualStyles();
+        Forms.Application.SetHighDpiMode(Forms.HighDpiMode.PerMonitorV2);
+        var app = new App();
+        app.Run();
+    }
+
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+        _mutex = new Mutex(true, "Hikari.SingleInstance.v1", out bool first);
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Hikari.Show.v1");
+        if (!first)
+        {
+            _showSignal.Set();
+            Shutdown();
+            return;
+        }
+
+        DispatcherUnhandledException += (_, ex) => { Paths.Log("Unhandled: " + ex.Exception); ex.Handled = true; };
+        AppDomain.CurrentDomain.UnhandledException += (_, ex) => Paths.Log("Fatal: " + ex.ExceptionObject);
+
+        LoadIcon();
+        var library = new Library();
+        _mgr = new WallpaperManager(library);
+        _mgr.StateChanged += UpdateTray;
+        _mgr.OpenUiRequested += () => Dispatcher.InvokeAsync(ShowWindow);
+        CreateTray();
+
+        // Another launch asks us to show the window.
+        var t = new Thread(() =>
+        {
+            while (_showSignal.WaitOne())
+                Dispatcher.InvokeAsync(ShowWindow);
+        }) { IsBackground = true };
+        t.Start();
+
+        try
+        {
+            await _mgr.StartAsync();
+        }
+        catch (Exception ex)
+        {
+            Paths.Log("Start: " + ex);
+            MessageBox.Show("Hikari n'a pas pu démarrer le moteur de rendu (WebView2).\n\n" + ex.Message, "Hikari", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+
+        if (!e.Args.Contains("--background")) ShowWindow();
+    }
+
+    private void LoadIcon()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "wwwroot", "icon.ico");
+        if (!File.Exists(path)) return;
+        try
+        {
+            var img = new BitmapImage();
+            img.BeginInit();
+            img.UriSource = new Uri(path);
+            img.CacheOption = BitmapCacheOption.OnLoad;
+            img.EndInit();
+            img.Freeze();
+            IconImage = img;
+        }
+        catch { }
+    }
+
+    private void CreateTray()
+    {
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "wwwroot", "icon.ico");
+        _tray = new Forms.NotifyIcon
+        {
+            Text = "Hikari",
+            Icon = File.Exists(iconPath) ? new System.Drawing.Icon(iconPath, 32, 32) : System.Drawing.SystemIcons.Application,
+            Visible = true,
+        };
+        var menu = new Forms.ContextMenuStrip { ShowImageMargin = false, RenderMode = Forms.ToolStripRenderMode.System };
+        menu.Items.Add("Ouvrir Hikari", null, (_, _) => ShowWindow());
+        _pauseItem = new Forms.ToolStripMenuItem("Mettre en pause", null, (_, _) => _mgr!.SetManualPause(!_mgr.ManualPause));
+        menu.Items.Add(_pauseItem);
+        menu.Items.Add("Fond suivant", null, (_, _) => _mgr!.Next());
+        menu.Items.Add("Éditer les widgets sur cet écran", null, (_, _) => _ = _mgr!.BeginDesktopEditAsync(null));
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Quitter", null, (_, _) => Quit());
+        _tray.ContextMenuStrip = menu;
+        _tray.MouseClick += (_, ev) => { if (ev.Button == Forms.MouseButtons.Left) ShowWindow(); };
+    }
+
+    private void UpdateTray()
+    {
+        if (_pauseItem != null && _mgr != null)
+            _pauseItem.Text = _mgr.ManualPause ? "Reprendre" : "Mettre en pause";
+    }
+
+    private void ShowWindow()
+    {
+        if (_mgr == null) return;
+        if (_window == null)
+        {
+            _window = new MainWindow(_mgr);
+            _window.Closed += (_, _) =>
+            {
+                _window = null;
+                // Hand the memory used by the library page back to the system.
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            };
+            _window.Show();
+        }
+        if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
+        _window.Activate();
+        _window.Topmost = true; _window.Topmost = false;
+        _window.Focus();
+    }
+
+    private void Quit()
+    {
+        _window?.Close();
+        if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
+        _mgr?.Dispose();
+        _mutex?.ReleaseMutex();
+        Shutdown();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        if (_tray != null) _tray.Visible = false;
+        base.OnExit(e);
+    }
+}

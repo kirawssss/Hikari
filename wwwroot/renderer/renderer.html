@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Hikari renderer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="../shared/widgets.css">
+<link rel="stylesheet" href="editor.css">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; cursor: none; user-select: none; }
+  #screen { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  #stage, .layer, .media, canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .layer { opacity: 0; transition: opacity 900ms cubic-bezier(.22,.61,.36,1); overflow: hidden; }
+  .layer.in { opacity: 1; }
+  .media { will-change: transform; transform-origin: 50% 50%; }
+  .media > video, .media > img { width: 100%; height: 100%; display: block; object-fit: cover; }
+  .media > canvas { width: 100%; height: 100%; display: block; }
+  .media > iframe { width: 100%; height: 100%; border: 0; display: block; background: #000; }
+  canvas.fx { pointer-events: none; }
+  #vignette { position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(0,0,0,var(--v, .25)) 100%); }
+  #err { position: absolute; left: 24px; bottom: 24px; color: #fca5a5; font: 13px system-ui; opacity: .8; z-index: 2; }
+  body.preview, body.studio { cursor: default; }
+  body.studio { background: transparent; }
+</style>
+</head>
+<body>
+<div id="screen">
+  <div id="stage"></div>
+  <canvas class="fx" id="fx"></canvas>
+  <canvas class="fx" id="viz"></canvas>
+  <div id="vignette"></div>
+  <div id="wlayer"></div>
+  <div id="err"></div>
+</div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="wliquid" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.008 0.012" numOctaves="2" seed="7" result="n"/>
+    <feGaussianBlur in="n" stdDeviation="2" result="nb"/>
+    <feDisplacementMap in="SourceGraphic" in2="nb" scale="38" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+<script src="../shared/shaders.js"></script>
+<script src="../shared/widgets.js"></script>
+<script src="effects.js"></script>
+<script src="editor.js"></script>
+<script src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,1495 @@
+// Hikari — library UI.
+(() => {
+  "use strict";
+
+  // ======================================================================
+  // helpers
+  // ======================================================================
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+  const fmtBytes = (b) => { if (!b) return "0 o"; const u = ["o", "Ko", "Mo", "Go", "To"]; const i = Math.min(4, Math.floor(Math.log(b) / Math.log(1024))); return (b / 1024 ** i).toFixed(i > 1 ? 1 : 0) + " " + u[i]; };
+  const resLabel = (w, h) => { const m = Math.max(w || 0, h || 0); return m >= 3800 ? "4K" : m >= 2500 ? "1440p" : m >= 1900 ? "1080p" : m ? m + "p" : ""; };
+  const cssUrl = (u) => `url("${String(u).replace(/"/g, "%22")}")`;
+  const SHADERS = window.HIKARI_SHADERS || {};
+
+  // ======================================================================
+  // bridge
+  // ======================================================================
+  const wv = window.chrome && window.chrome.webview;
+  let seq = 0;
+  const pending = new Map();
+  const listeners = {};
+  function call(cmd, args = {}, files) {
+    if (!wv) return Mock.call(cmd, args);
+    const id = String(++seq);
+    return new Promise((res, rej) => {
+      pending.set(id, { res, rej });
+      const msg = { id, cmd, args };
+      if (files && files.length && wv.postMessageWithAdditionalObjects) wv.postMessageWithAdditionalObjects(msg, files);
+      else wv.postMessage(msg);
+    });
+  }
+  const on = (name, fn) => (listeners[name] ||= []).push(fn);
+  if (wv) wv.addEventListener("message", (e) => {
+    const m = e.data;
+    if (!m) return;
+    if (m.t === "reply") {
+      const p = pending.get(m.id); if (!p) return;
+      pending.delete(m.id);
+      m.ok ? p.res(m.data) : p.rej(new Error(m.error || "Erreur"));
+    } else if (m.t === "event") (listeners[m.name] || []).forEach((f) => f(m.data));
+  });
+
+  // Browser-only mock so the UI can be previewed outside the app.
+  const Mock = {
+    lib: Object.keys(SHADERS).map((id) => ({ id: "shader-" + id, title: SHADERS[id].name, type: "shader", source: "builtin", shaderId: id, settings: {}, favorite: id === "aurora" })),
+    async call(cmd, a) {
+      await new Promise((r) => setTimeout(r, 120));
+      const grad = (i) => "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='16' height='10'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='hsl(${260 + i * 17},70%,${30 + (i % 3) * 10}%)'/><stop offset='1' stop-color='hsl(${320 + i * 11},70%,20%)'/></linearGradient></defs><rect width='16' height='10' fill='url(%23g)'/></svg>`);
+      switch (cmd) {
+        case "getState": return {
+          settings: { fpsLimit: 60, gameMode: true, pauseAllMonitors: true, startWithWindows: false, cacheLimitMB: 4096, pexelsKey: "", pixabayKey: "", wallhavenKey: "", renderScale: 0.75, reducedMotion: false, catalogUrls: [] },
+          monitors: [
+            { id: "\\\\.\\DISPLAY1", name: "Écran 1", x: 0, y: 0, w: 1920, h: 1080, primary: true, itemId: "shader-aurora", paused: false },
+            { id: "\\\\.\\DISPLAY2", name: "Écran 2", x: 1920, y: -420, w: 1080, h: 1920, primary: false, itemId: "shader-sakura-night", paused: false },
+          ],
+          library: this.lib, playlists: [], paused: false, cacheBytes: 812345678, version: "1.0.0",
+        };
+        case "search":
+          if (a.source === "pexels") return { items: [], hasMore: false, error: "NEEDKEY:pexels" };
+          return { items: Array.from({ length: 18 }, (_, i) => ({ source: a.source, remoteId: a.page + "-" + i, title: ["Sakura street", "Night city", "Lofi room", "Sunset sea", "Starry sky", "Rainy alley"][i % 6], type: a.source === "wallhaven" ? "image" : "video", thumb: grad(i), url: "", width: 3840, height: 2160, author: "demo" })), hasMore: a.page < 3 };
+        default: return null;
+      }
+    },
+  };
+
+  // ======================================================================
+  // state
+  // ======================================================================
+  const st = {
+    settings: {}, monitors: [], library: [], playlists: [], paused: false, cacheBytes: 0, version: "",
+    target: "all", page: "discover",
+    discover: { source: "wallhaven", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0 },
+    libFilter: "all", libQuery: "",
+    downloads: new Map(),
+    selMonitor: null,
+  };
+  const libById = (id) => st.library.find((i) => i.id === id);
+  const monitorName = (id) => (st.monitors.find((m) => m.id === id) || {}).name || "écran";
+  const targetLabel = () => st.target === "all" ? "tous les écrans" : monitorName(st.target);
+  const targetMonitor = () => st.monitors.find((m) => m.id === st.target) || st.monitors.find((m) => m.primary) || st.monitors[0];
+
+  function itemThumbStyle(it) {
+    if (!it) return "background:#120a22";
+    if (it.type === "shader") return `background:${(SHADERS[it.shaderId] || {}).thumb || "#1a1030"}`;
+    if (it.thumbUrl) return `background-image:${cssUrl(it.thumbUrl)}`;
+    if (it.type === "html") return "background:radial-gradient(circle at 30% 30%,#7c3aed,transparent 60%),radial-gradient(circle at 70% 70%,#db2777,transparent 55%),#12081f";
+    return "background:#120a22";
+  }
+
+  // ======================================================================
+  // effects: toasts, ripple, burst, springy segmented control
+  // ======================================================================
+  function toast(msg, kind = "ok", ic = "check") {
+    const t = h(`<div class="toast glass ${kind}"><span class="ti">${icon(kind === "err" ? "x" : ic)}</span><span>${esc(msg)}</span></div>`);
+    $("#toasts").appendChild(t);
+    setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 320); }, kind === "err" ? 4800 : 2800);
+  }
+
+  document.addEventListener("pointerdown", (e) => {
+    const b = e.target.closest(".btn");
+    if (!b) return;
+    const r = b.getBoundingClientRect(), d = Math.max(r.width, r.height) * 2.2;
+    const rip = h(`<span class="ripple"></span>`);
+    Object.assign(rip.style, { width: d + "px", height: d + "px", left: e.clientX - r.left - d / 2 + "px", top: e.clientY - r.top - d / 2 + "px" });
+    b.appendChild(rip);
+    setTimeout(() => rip.remove(), 700);
+  });
+
+  const burstCanvas = $("#burst"), bctx = burstCanvas.getContext("2d");
+  let bparts = [], braf = 0;
+  function burst(x, y, n = 46) {
+    if (st.settings.reducedMotion) return;
+    burstCanvas.width = innerWidth * devicePixelRatio; burstCanvas.height = innerHeight * devicePixelRatio;
+    const cols = ["#c4b5fd", "#a78bfa", "#f0abfc", "#f9a8d4", "#ffffff"];
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = 2 + Math.random() * 7;
+      bparts.push({ x: x * devicePixelRatio, y: y * devicePixelRatio, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 3, life: 1, r: 1.5 + Math.random() * 3.5, c: cols[i % cols.length], star: Math.random() < 0.35 });
+    }
+    if (!braf) braf = requestAnimationFrame(stepBurst);
+  }
+  function stepBurst() {
+    bctx.clearRect(0, 0, burstCanvas.width, burstCanvas.height);
+    bparts = bparts.filter((p) => p.life > 0);
+    for (const p of bparts) {
+      p.x += p.vx * devicePixelRatio; p.y += p.vy * devicePixelRatio; p.vy += 0.22; p.vx *= 0.98; p.life -= 0.018;
+      bctx.globalAlpha = Math.max(0, p.life);
+      bctx.fillStyle = p.c;
+      bctx.beginPath();
+      if (p.star) { const r = p.r * 2.2 * devicePixelRatio; bctx.moveTo(p.x, p.y - r); bctx.lineTo(p.x + r * 0.25, p.y - r * 0.25); bctx.lineTo(p.x + r, p.y); bctx.lineTo(p.x + r * 0.25, p.y + r * 0.25); bctx.lineTo(p.x, p.y + r); bctx.lineTo(p.x - r * 0.25, p.y + r * 0.25); bctx.lineTo(p.x - r, p.y); bctx.lineTo(p.x - r * 0.25, p.y - r * 0.25); }
+      else bctx.arc(p.x, p.y, p.r * devicePixelRatio, 0, Math.PI * 2);
+      bctx.fill();
+    }
+    braf = bparts.length ? requestAnimationFrame(stepBurst) : 0;
+    if (!braf) bctx.clearRect(0, 0, burstCanvas.width, burstCanvas.height);
+  }
+  const burstFrom = (el) => { if (!el) return; const r = el.getBoundingClientRect(); burst(r.left + r.width / 2, r.top + r.height / 2); };
+
+  /** Segmented control with a liquid blob that springs between options. */
+  function seg(options, value, onChange) {
+    const el = h(`<div class="seg"><div class="seg-blob"></div></div>`);
+    for (const o of options) {
+      const b = h(`<button data-v="${esc(o.v)}" class="${o.v === value ? "on" : ""}">${o.icon ? icon(o.icon) : ""}<span>${esc(o.label)}</span></button>`);
+      b.addEventListener("click", () => {
+        $$("button", el).forEach((x) => x.classList.toggle("on", x === b));
+        placeBlob(el);
+        onChange(o.v);
+      });
+      el.appendChild(b);
+    }
+    requestAnimationFrame(() => placeBlob(el, true));
+    return el;
+  }
+  function placeBlob(el, instant) {
+    const blob = $(".seg-blob", el), on = $("button.on", el);
+    if (!blob) return;
+    if (!on) { blob.style.width = "0px"; return; }
+    if (instant) blob.style.transition = "none";
+    blob.style.left = on.offsetLeft + "px";
+    blob.style.width = on.offsetWidth + "px";
+    if (instant) requestAnimationFrame(() => (blob.style.transition = ""));
+  }
+
+  function toggle(value, onChange) {
+    const t = h(`<button class="toggle ${value ? "on" : ""}" role="switch" aria-checked="${!!value}"></button>`);
+    t.addEventListener("click", () => { const v = !t.classList.contains("on"); t.classList.toggle("on", v); t.setAttribute("aria-checked", v); onChange(v); });
+    return t;
+  }
+
+  function range(label, value, min, max, step, fmt, onInput) {
+    const el = h(`<div class="range"><label>${esc(label)}</label><output></output><input type="range" min="${min}" max="${max}" step="${step}"></div>`);
+    const inp = $("input", el), out = $("output", el);
+    const paint = () => { const p = ((inp.value - min) / (max - min)) * 100; inp.style.setProperty("--p", p + "%"); out.textContent = fmt(+inp.value); };
+    inp.value = value; paint();
+    inp.addEventListener("input", () => { paint(); onInput(+inp.value); });
+    return el;
+  }
+
+  // ======================================================================
+  // shell: titlebar, nav, sidebar "now playing"
+  // ======================================================================
+  $$("[data-win]").forEach((b) => b.addEventListener("click", () => call("win", { action: b.dataset.win })));
+  $$("[data-drag]").forEach((d) => {
+    d.addEventListener("mousedown", (e) => { if (e.button === 0 && e.detail === 1) call("win", { action: "drag" }); });
+    d.addEventListener("dblclick", () => call("win", { action: "maximize" }));
+  });
+
+  let spotRaf = 0, sx = 0, sy = 0;
+  window.addEventListener("pointermove", (e) => {
+    sx = e.clientX; sy = e.clientY;
+    if (!spotRaf) spotRaf = requestAnimationFrame(() => { spotRaf = 0; const s = $("#spot").style; s.setProperty("--sx", sx + "px"); s.setProperty("--sy", sy + "px"); });
+  });
+  document.addEventListener("visibilitychange", () => document.body.classList.toggle("hidden-win", document.hidden));
+
+  const NAV = [
+    { id: "discover", label: "Découvrir", icon: "compass" },
+    { id: "library", label: "Bibliothèque", icon: "grid" },
+    { id: "screens", label: "Écrans", icon: "monitor" },
+    { id: "widgets", label: "Widgets", icon: "sparkles" },
+    { id: "playlists", label: "Playlists", icon: "list" },
+    { id: "settings", label: "Réglages", icon: "settings" },
+  ];
+  function renderNav() {
+    const nav = $("#nav");
+    $$(".nav-item", nav).forEach((n) => n.remove());
+    NAV.forEach((n, i) => {
+      const b = h(`<button class="nav-item" data-page="${n.id}" style="--i:${i}">${icon(n.icon)}<span>${n.label}</span>${n.id === "library" ? `<span class="count">${st.library.length}</span>` : ""}</button>`);
+      b.addEventListener("click", () => go(n.id));
+      nav.appendChild(b);
+    });
+    markNav();
+  }
+  function markNav() {
+    const items = $$(".nav-item");
+    items.forEach((n) => n.classList.toggle("on", n.dataset.page === st.page));
+    const on = items.find((n) => n.dataset.page === st.page);
+    if (on) $("#nav-blob").style.transform = `translateY(${on.offsetTop}px)`;
+  }
+  function updateNavCount() { const c = $('.nav-item[data-page="library"] .count'); if (c) c.textContent = st.library.length; }
+
+  function renderTargetPicker() {
+    const tp = $("#target-picker");
+    tp.innerHTML = `<span class="lbl">Appliquer sur</span>`;
+    const opts = [{ v: "all", label: "Tous" }].concat(st.monitors.map((m) => ({ v: m.id, label: m.name + (m.h > m.w ? " ↕" : ""), icon: "monitor" })));
+    if (!opts.some((o) => o.v === st.target)) st.target = "all";
+    tp.appendChild(seg(opts, st.target, (v) => {
+      st.target = v;
+      const m = st.monitors.find((x) => x.id === v);
+      if (m && st.page === "discover") {
+        const o = m.h > m.w ? "portrait" : "landscape";
+        if (o !== st.discover.orientation) { st.discover.orientation = o; resetDiscover(); render(); }
+      }
+      renderNow();
+    }));
+  }
+
+  function layoutScreens(monitors, W, H, pad = 0) {
+    if (!monitors.length) return { s: 1, ox: 0, oy: 0 };
+    const minX = Math.min(...monitors.map((m) => m.x)), minY = Math.min(...monitors.map((m) => m.y));
+    const maxX = Math.max(...monitors.map((m) => m.x + m.w)), maxY = Math.max(...monitors.map((m) => m.y + m.h));
+    const s = Math.min((W - pad * 2) / (maxX - minX), (H - pad * 2) / (maxY - minY));
+    return { s, ox: (W - (maxX - minX) * s) / 2 - minX * s, oy: (H - (maxY - minY) * s) / 2 - minY * s };
+  }
+
+  function renderNow() {
+    const now = $("#now");
+    const W = 198, H = 92, gap = 4;
+    const L = layoutScreens(st.monitors, W, H);
+    now.innerHTML = `<h4><span>En ce moment</span><span>${st.paused ? "En pause" : ""}</span></h4><div class="mini-screens"></div><div class="now-row"></div>`;
+    const box = $(".mini-screens", now);
+    for (const m of st.monitors) {
+      const it = libById(m.itemId);
+      const el = h(`<div class="mini-screen ${st.target === m.id ? "sel" : ""}" data-monitor="${esc(m.id)}" title="${esc(m.name)} : ${esc(it ? it.title : "")}"><span class="ms-label">${esc(m.name.replace("Écran ", ""))}</span>${m.paused ? '<span class="paused">PAUSE</span>' : ""}</div>`);
+      el.setAttribute("style", itemThumbStyle(it) + ";background-size:cover;background-position:center");
+      Object.assign(el.style, { left: L.ox + m.x * L.s + gap / 2 + "px", top: L.oy + m.y * L.s + gap / 2 + "px", width: m.w * L.s - gap + "px", height: m.h * L.s - gap + "px" });
+      el.addEventListener("click", () => { st.selMonitor = m.id; go("screens"); });
+      bindDrop(el, m.id);
+      box.appendChild(el);
+    }
+    const row = $(".now-row", now);
+    const pb = h(`<button class="btn sm">${icon(st.paused ? "play" : "pause")}<span>${st.paused ? "Reprendre" : "Pause"}</span></button>`);
+    pb.addEventListener("click", async () => { await call("setPaused", { paused: !st.paused }); st.paused = !st.paused; renderNow(); });
+    const nb = h(`<button class="btn sm">${icon("next")}<span>Suivant</span></button>`);
+    nb.addEventListener("click", () => call("next", { monitor: st.target === "all" ? "" : st.target }));
+    row.append(pb, nb);
+  }
+
+  // Drag a library card onto a monitor to apply it there.
+  function bindDrop(el, monitorId) {
+    el.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/hikari-item")) { e.preventDefault(); el.classList.add("drop"); } });
+    el.addEventListener("dragleave", () => el.classList.remove("drop"));
+    el.addEventListener("drop", async (e) => {
+      const id = e.dataTransfer.getData("text/hikari-item");
+      el.classList.remove("drop");
+      if (!id) return;
+      e.preventDefault(); e.stopPropagation();
+      await call("apply", { itemId: id, monitor: monitorId });
+      burstFrom(el);
+      toast(`Appliqué sur ${monitorName(monitorId)}`, "ok", "sparkles");
+    });
+  }
+
+  // ======================================================================
+  // routing
+  // ======================================================================
+  const PAGES = {};
+  let leaving = null;
+  function go(page) {
+    if (page === st.page && $("#page").childElementCount) { render(); return; }
+    st.page = page;
+    markNav();
+    const el = $("#page");
+    if (el.childElementCount && !st.settings.reducedMotion) {
+      el.classList.remove("page-enter");
+      el.classList.add("page-leave");
+      clearTimeout(leaving);
+      leaving = setTimeout(() => { el.classList.remove("page-leave"); render(true); }, 200);
+    } else render(true);
+  }
+  function render(animate) {
+    stopShaderPreview();
+    if (studio.frame && st.page !== "widgets") { studio.frame = null; setTimeout(pushFeeds, 50); }
+    const el = $("#page");
+    el.innerHTML = "";
+    if (animate) { el.classList.remove("page-enter"); void el.offsetWidth; el.classList.add("page-enter"); el.scrollTop = 0; }
+    PAGES[st.page](el);
+  }
+
+  // ======================================================================
+  // cards (shared by discover & library)
+  // ======================================================================
+  const page = $("#page");
+  page.addEventListener("pointermove", (e) => {
+    const c = e.target.closest(".card");
+    if (!c || st.settings.reducedMotion) return;
+    const r = c.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
+    c.style.setProperty("--ry", ((px - 0.5) * 10).toFixed(2) + "deg");
+    c.style.setProperty("--rx", ((0.5 - py) * 8).toFixed(2) + "deg");
+    c.style.setProperty("--cx", (px * 100).toFixed(1) + "%");
+    c.style.setProperty("--cy", (py * 100).toFixed(1) + "%");
+  });
+  page.addEventListener("pointerout", (e) => {
+    const c = e.target.closest(".card");
+    if (c && !c.contains(e.relatedTarget)) { c.style.setProperty("--rx", "0deg"); c.style.setProperty("--ry", "0deg"); }
+  });
+
+  // hover previews (video files and live shaders)
+  let hoverTimer = 0;
+  page.addEventListener("pointerover", (e) => {
+    const c = e.target.closest(".card");
+    if (!c || c.contains(e.relatedTarget)) return;
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => startPreview(c), 220);
+  });
+  page.addEventListener("pointerout", (e) => {
+    const c = e.target.closest(".card");
+    if (!c || c.contains(e.relatedTarget)) return;
+    clearTimeout(hoverTimer);
+    stopPreview(c);
+  });
+
+  function startPreview(card) {
+    const shader = card.dataset.shader;
+    if (shader) return startShaderPreview(card, shader);
+    const src = card.dataset.preview;
+    if (!src) return;
+    let v = $("video.preview", card);
+    if (!v) {
+      v = h(`<video class="preview" muted loop playsinline preload="auto"></video>`);
+      v.src = src;
+      card.insertBefore(v, $(".shade", card));
+      v.addEventListener("playing", () => v.classList.add("on"), { once: true });
+    }
+    v.play().catch(() => { });
+  }
+  function stopPreview(card) {
+    const v = $("video.preview", card);
+    if (v) { v.classList.remove("on"); setTimeout(() => { if (!v.classList.contains("on")) { v.pause(); v.removeAttribute("src"); v.load(); v.remove(); } }, 500); }
+    if (card.dataset.shader) stopShaderPreview();
+  }
+
+  // One shared WebGL canvas that hops between hovered shader cards.
+  const sp = { canvas: null, sc: null, raf: 0, card: null, t0: 0 };
+  function startShaderPreview(card, id) {
+    try {
+      if (!sp.canvas) { sp.canvas = document.createElement("canvas"); sp.canvas.className = "preview"; sp.sc = new ShaderCanvas(sp.canvas); }
+      sp.sc.setShader(id);
+    } catch (e) { return; }
+    sp.card = card;
+    card.insertBefore(sp.canvas, $(".shade", card));
+    const r = card.getBoundingClientRect();
+    sp.sc.resize(r.width * 0.75, r.height * 0.75);
+    sp.t0 = performance.now();
+    const fake = { bass: 0, mid: 0, high: 0 };
+    const loop = (t) => {
+      const s = (t - sp.t0) / 1000;
+      fake.bass = Math.pow(Math.max(0, Math.sin(s * 4.2)), 6) * 0.8; fake.mid = 0.3 + 0.2 * Math.sin(s * 2.1); fake.high = 0.25;
+      sp.sc.render(s + 3, { x: 0.5, y: 0.5 }, fake, 0, 1);
+      sp.raf = requestAnimationFrame(loop);
+    };
+    cancelAnimationFrame(sp.raf);
+    sp.raf = requestAnimationFrame(loop);
+    requestAnimationFrame(() => sp.canvas.classList.add("on"));
+  }
+  function stopShaderPreview() {
+    cancelAnimationFrame(sp.raf); sp.raf = 0;
+    if (sp.canvas) { sp.canvas.classList.remove("on"); sp.canvas.remove(); }
+    sp.card = null;
+  }
+
+  function ringHtml(p) {
+    const C = 2 * Math.PI * 26;
+    return `<div class="progress"><svg class="ring" viewBox="0 0 64 64"><circle class="bgc" cx="32" cy="32" r="26"/><circle class="fgc" cx="32" cy="32" r="26" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - p)}"/></svg><span>${Math.round(p * 100)}%</span></div>`;
+  }
+  function setCardProgress(card, p) {
+    let pr = $(".progress", card);
+    if (!pr) { card.appendChild(h(ringHtml(p))); return; }
+    const C = 2 * Math.PI * 26;
+    $(".fgc", pr).style.strokeDashoffset = C * (1 - p);
+    $("span", pr).textContent = Math.round(p * 100) + "%";
+  }
+
+  // ======================================================================
+  // DISCOVER
+  // ======================================================================
+  const SOURCES = [
+    { v: "wallhaven", label: "Anime", icon: "sparkles", desc: "Des centaines de milliers d'illustrations anime et manga, animées par Hikari : parallaxe, pétales de sakura, pluie, lucioles…" },
+    { v: "pexels", label: "Pexels", icon: "film", desc: "Vidéos HD et 4K libres de droits : nature, villes, néons, espace, abstrait." },
+    { v: "pixabay", label: "Pixabay", icon: "film", desc: "Encore des milliers de vidéos libres de droits, idéales en boucle." },
+    { v: "catalog", label: "Mon catalogue", icon: "link", desc: "Tes propres liens vidéo et les catalogues partagés que tu as ajoutés dans les réglages." },
+  ];
+  const TAGS = {
+    wallhaven: ["sakura", "night city", "scenery", "rain", "lofi", "sunset", "stars", "cyberpunk", "ocean", "train", "school", "forest", "snow", "space", "Studio Ghibli", "Your Name", "Demon Slayer", "Genshin Impact"],
+    pexels: ["neon", "nature", "abstract", "space", "rain", "ocean", "city night", "clouds", "particles", "fire", "aurora", "forest", "underwater"],
+    pixabay: ["loop", "abstract", "galaxy", "neon", "waterfall", "sakura", "snow", "fireplace", "particles", "waves", "tunnel"],
+    catalog: [],
+  };
+  const KEY_INFO = {
+    pexels: { name: "Pexels", url: "https://www.pexels.com/api/new/", field: "pexelsKey" },
+    pixabay: { name: "Pixabay", url: "https://pixabay.com/api/docs/", field: "pixabayKey" },
+  };
+
+  function resetDiscover() { Object.assign(st.discover, { page: 1, items: [], hasMore: false, error: null }); st.discover.token++; }
+
+  PAGES.discover = (el) => {
+    const d = st.discover;
+    const src = SOURCES.find((s) => s.v === d.source);
+    el.appendChild(h(`<div class="hero"><div><h1>Découvrir</h1><p>${esc(src.desc)}</p></div></div>`));
+
+    const tb = h(`<div class="toolbar"></div>`);
+    tb.appendChild(Object.assign(document.createElement("div"), { className: "glass pill", style: "padding:4px;height:44px;display:flex;align-items:center" }));
+    tb.firstChild.appendChild(seg(SOURCES, d.source, (v) => { d.source = v; d.query = ""; resetDiscover(); render(); }));
+    const search = h(`<label class="search glass">${icon("search")}<input placeholder="${d.source === "wallhaven" ? "Rechercher : personnage, anime, ambiance…" : "Rechercher des vidéos…"}" value="${esc(d.query)}"></label>`);
+    const inp = $("input", search);
+    const doSearch = () => { if (inp.value.trim() === d.query) return; d.query = inp.value.trim(); resetDiscover(); renderResults(); markChips(); };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
+    inp.addEventListener("input", debounce(doSearch, 650));
+    tb.appendChild(search);
+    tb.appendChild(h(`<div class="grow"></div>`));
+    if (d.source !== "catalog") {
+      const o = h(`<div class="glass pill" style="padding:4px;height:44px;display:flex;align-items:center"></div>`);
+      o.appendChild(seg([{ v: "landscape", label: "Paysage" }, { v: "portrait", label: "Portrait" }], d.orientation, (v) => { d.orientation = v; resetDiscover(); renderResults(); }));
+      tb.appendChild(o);
+    }
+    if (d.source === "wallhaven") {
+      const o = h(`<div class="glass pill" style="padding:4px;height:44px;display:flex;align-items:center"></div>`);
+      o.appendChild(seg([{ v: "top", label: "Top" }, { v: "latest", label: "Récents" }, { v: "views", label: "Populaires" }, { v: "random", label: "Aléatoire" }], d.sort, (v) => { d.sort = v; resetDiscover(); renderResults(); }));
+      tb.appendChild(o);
+    }
+    const ytb = h(`<button class="btn" style="height:44px;border-radius:16px">${icon("film")}<span>Lien YouTube</span></button>`);
+    ytb.onclick = () => openYouTube();
+    tb.appendChild(ytb);
+    if (d.source === "catalog") {
+      const add = h(`<button class="btn primary">${icon("plus")}<span>Ajouter un lien</span></button>`);
+      add.addEventListener("click", openCatalogModal);
+      tb.appendChild(add);
+    }
+    el.appendChild(tb);
+
+    const chips = h(`<div class="chips"></div>`);
+    for (const t of TAGS[d.source]) {
+      const c = h(`<button class="chip">${esc(t)}</button>`);
+      c.addEventListener("click", () => { inp.value = d.query === t ? "" : t; d.query = inp.value; resetDiscover(); renderResults(); markChips(); });
+      chips.appendChild(c);
+    }
+    const markChips = () => $$(".chip", chips).forEach((c) => c.classList.toggle("on", c.textContent === d.query));
+    markChips();
+    if (TAGS[d.source].length) el.appendChild(chips);
+
+    el.appendChild(h(`<div id="results"></div>`));
+    el.appendChild(h(`<div class="note">${d.source === "wallhaven" ? "Illustrations : wallhaven.cc (filtre tout public actif)" : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
+    if (d.items.length) renderResults(true); else renderResults();
+  };
+
+  function renderResults(keep) {
+    const d = st.discover;
+    const box = $("#results");
+    if (!box) return;
+    if (!keep) { box.innerHTML = ""; d.items = []; d.page = 1; }
+    if (keep) {
+      box.innerHTML = "";
+      const grid = gridFor(box);
+      d.items.forEach((it, i) => grid.appendChild(remoteCard(it, i)));
+      addSentinel(box);
+      return;
+    }
+    loadPage();
+  }
+
+  function gridFor(box) {
+    let grid = $(".grid", box);
+    if (!grid) { grid = h(`<div class="grid ${st.discover.orientation === "portrait" && st.discover.source !== "catalog" ? "portrait" : ""}"></div>`); box.appendChild(grid); }
+    return grid;
+  }
+
+  async function loadPage() {
+    const d = st.discover;
+    const box = $("#results");
+    if (!box || d.loading) return;
+    d.loading = true;
+    const token = d.token;
+    const grid = gridFor(box);
+    const skels = Array.from({ length: d.page === 1 ? 12 : 6 }, () => h(`<div class="skeleton"></div>`));
+    skels.forEach((s) => grid.appendChild(s));
+    let res;
+    try { res = await call("search", { source: d.source, query: d.query, page: d.page, orientation: d.orientation, sort: d.sort }); }
+    catch (e) { res = { items: [], error: e.message }; }
+    d.loading = false;
+    if (token !== d.token || !document.body.contains(box)) return;
+    skels.forEach((s) => s.remove());
+    if (res.error) return showDiscoverError(box, res.error);
+    const start = d.items.length;
+    d.items.push(...res.items);
+    d.hasMore = res.hasMore;
+    res.items.forEach((it, i) => grid.appendChild(remoteCard(it, i)));
+    if (!d.items.length) {
+      box.innerHTML = "";
+      box.appendChild(h(`<div class="empty glass"><div><div class="big">${icon(d.source === "catalog" ? "link" : "search")}</div><h3>${d.source === "catalog" ? "Ton catalogue est vide" : "Aucun résultat"}</h3><p>${d.source === "catalog" ? "Ajoute des liens directs vers des vidéos (.mp4, .webm) ou des images : Hikari les télécharge et les anime." : "Essaie un autre mot-clé, en anglais de préférence."}</p></div></div>`));
+      if (d.source === "catalog") { const b = h(`<button class="btn primary">${icon("plus")}<span>Ajouter un lien</span></button>`); b.onclick = openCatalogModal; $(".empty > div", box).appendChild(b); }
+      return;
+    }
+    d.page++;
+    addSentinel(box);
+  }
+
+  function addSentinel(box) {
+    $(".loadmore", box)?.remove();
+    if (!st.discover.hasMore) return;
+    const s = h(`<div class="loadmore"></div>`);
+    box.appendChild(s);
+    const io = new IntersectionObserver((ents) => { if (ents.some((e) => e.isIntersecting)) { io.disconnect(); s.remove(); loadPage(); } }, { root: page, rootMargin: "900px" });
+    io.observe(s);
+  }
+
+  function showDiscoverError(box, err) {
+    box.innerHTML = "";
+    if (err.startsWith("NEEDKEY:")) {
+      const k = KEY_INFO[err.slice(8)];
+      const e = h(`<div class="empty glass"><div>
+        <div class="big">${icon("key")}</div>
+        <h3>Une clé gratuite ${k.name} est nécessaire</h3>
+        <p>Crée un compte gratuit sur ${k.name}, copie ta clé d'API et colle-la ici. Elle reste sur ton PC.</p>
+        <div class="row"><button class="btn" data-open>${icon("external")}<span>Obtenir ma clé ${k.name}</span></button></div>
+        <div class="keybox" style="margin-top:14px"><input class="input" placeholder="Colle ta clé ${k.name} ici"><button class="btn primary" data-save>${icon("check")}<span>Enregistrer</span></button></div>
+      </div></div>`);
+      $("[data-open]", e).onclick = () => call("openUrl", { url: k.url });
+      $("[data-save]", e).onclick = async () => {
+        const v = $("input", e).value.trim();
+        if (!v) return;
+        st.settings[k.field] = v;
+        await call("saveSettings", { settings: st.settings });
+        toast("Clé enregistrée", "ok", "key");
+        resetDiscover(); renderResults();
+      };
+      box.appendChild(e);
+      return;
+    }
+    const e = h(`<div class="empty glass"><div><div class="big">${icon("globe")}</div><h3>Impossible de charger</h3><p>${esc(err)}</p><div class="row"><button class="btn primary">${icon("refresh")}<span>Réessayer</span></button></div></div></div>`);
+    $("button", e).onclick = () => { resetDiscover(); renderResults(); };
+    box.appendChild(e);
+  }
+
+  function remoteCard(it, i) {
+    const key = it.source + ":" + it.remoteId;
+    const inLib = it.libraryId && libById(it.libraryId);
+    const c = h(`<div class="card" style="--i:${i % 12}" data-key="${esc(key)}">
+      <div class="thumb"></div><div class="shade"></div><div class="sheen"></div><div class="rim"></div>
+      <div class="badges">
+        <span class="badge">${icon(it.type === "video" ? "film" : "image")}${esc(resLabel(it.width, it.height) || (it.type === "video" ? "Vidéo" : "Image"))}</span>
+        ${inLib ? `<span class="badge ok">${icon("check")}Téléchargé</span>` : ""}
+      </div>
+      <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(it.author || it.source)}</small></div>
+        <div class="acts">
+          ${inLib ? "" : `<button class="btn sm icon" data-act="dl" title="Ajouter à la bibliothèque">${icon("download")}</button>`}
+          <button class="btn sm primary" data-act="apply">${icon("play", "fill")}<span>Appliquer</span></button>
+        </div></div></div>`);
+    if (it.thumb) $(".thumb", c).style.backgroundImage = cssUrl(it.thumb);
+    else $(".thumb", c).setAttribute("style", "background:linear-gradient(135deg,#2e1065,#831843)");
+    if (it.type === "video" && it.preview) c.dataset.preview = it.preview;
+    if (st.downloads.has(key)) setCardProgress(c, st.downloads.get(key));
+    c.addEventListener("click", (e) => {
+      const act = e.target.closest("[data-act]")?.dataset.act;
+      if (act === "dl") return downloadRemote(it, c, false, e.target.closest("button"));
+      if (act === "apply") return downloadRemote(it, c, true, e.target.closest("button"));
+      openLightbox(it, c);
+    });
+    return c;
+  }
+
+  async function downloadRemote(it, card, apply, btn) {
+    const key = it.source + ":" + it.remoteId;
+    if (it.libraryId && libById(it.libraryId)) {
+      if (apply) { await call("apply", { itemId: it.libraryId, monitor: st.target }); burstFrom(btn); toast(`Appliqué sur ${targetLabel()}`, "ok", "sparkles"); }
+      return;
+    }
+    if (st.downloads.has(key)) return;
+    st.downloads.set(key, 0);
+    if (card) setCardProgress(card, 0);
+    try {
+      const item = await call("download", { item: it, apply: apply ? st.target : "" });
+      it.libraryId = item.id;
+      if (!libById(item.id)) st.library.unshift(item);
+      updateNavCount();
+      const fresh = card && document.body.contains(card) ? card : $(`.card[data-key="${CSS.escape(key)}"]`);
+      if (fresh) {
+        $(".progress", fresh)?.remove();
+        const b = $(".badges", fresh); if (b && !$(".badge.ok", b)) b.appendChild(h(`<span class="badge ok">${icon("check")}Téléchargé</span>`));
+        $('[data-act="dl"]', fresh)?.remove();
+        burstFrom(apply ? $('[data-act="apply"]', fresh) : fresh);
+      }
+      toast(apply ? `Appliqué sur ${targetLabel()}` : "Ajouté à ta bibliothèque", "ok", apply ? "sparkles" : "download");
+    } catch (e) {
+      toast("Téléchargement impossible : " + e.message, "err");
+      const fresh = $(`.card[data-key="${CSS.escape(key)}"]`);
+      $(".progress", fresh || card)?.remove();
+    } finally { st.downloads.delete(key); }
+  }
+
+  on("download", ({ key, progress }) => {
+    if (!st.downloads.has(key)) return;
+    st.downloads.set(key, progress);
+    const c = $(`.card[data-key="${CSS.escape(key)}"]`);
+    if (c) setCardProgress(c, progress);
+  });
+
+  function openLightbox(it, card) {
+    const wrap = h(`<div class="modal-wrap"><div class="modal glass wide" style="padding:16px;gap:12px">
+      <div style="position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:${it.width && it.height ? it.width + "/" + it.height : "16/9"};max-height:64vh;margin:0 auto;width:100%"></div>
+      <div class="row-line"><div class="lbl"><b>${esc(it.title)}</b><small>${esc([it.author, resLabel(it.width, it.height), it.width && it.height ? it.width + "×" + it.height : ""].filter(Boolean).join(" · "))}</small></div>
+      <div style="display:flex;gap:8px">${it.page ? `<button class="btn" data-a="src">${icon("external")}<span>Source</span></button>` : ""}
+      <button class="btn" data-a="dl">${icon("download")}<span>Bibliothèque</span></button>
+      <button class="btn primary" data-a="apply">${icon("play", "fill")}<span>Appliquer sur ${esc(targetLabel())}</span></button></div></div></div></div>`);
+    const box = $(".modal > div", wrap);
+    if (it.type === "video" && (it.preview || it.url)) {
+      const v = h(`<video autoplay muted loop playsinline style="width:100%;height:100%;object-fit:contain"></video>`);
+      v.src = it.preview || it.url; if (it.thumb) v.poster = it.thumb;
+      box.appendChild(v);
+    } else {
+      const img = h(`<img style="width:100%;height:100%;object-fit:contain;display:block" alt="">`);
+      img.src = it.thumb || "";
+      if (it.type === "image" && it.url && it.source === "wallhaven") { const full = new Image(); full.onload = () => (img.src = it.url); full.src = it.url; }
+      box.appendChild(img);
+    }
+    const close = () => { wrap.style.animation = "fadeIn .2s reverse forwards"; setTimeout(() => wrap.remove(), 200); };
+    wrap.addEventListener("click", (e) => {
+      if (e.target === wrap) return close();
+      const a = e.target.closest("[data-a]")?.dataset.a;
+      if (a === "src") call("openUrl", { url: it.page });
+      if (a === "dl" || a === "apply") { close(); downloadRemote(it, card, a === "apply", null); }
+    });
+    $("#modal-root").appendChild(wrap);
+  }
+
+  function openCatalogModal() {
+    const m = modal(`<h2>Ajouter un lien</h2><div class="sub">Colle un lien direct vers une vidéo (.mp4, .webm) ou une image. Il sera ajouté à « Mon catalogue ».</div>
+      <div class="field"><label>Lien du fichier</label><input class="input" name="url" placeholder="https://…/fond.mp4"></div>
+      <div class="field"><label>Titre</label><input class="input" name="title" placeholder="Ruelle sous la pluie"></div>
+      <div class="field"><label>Miniature (facultatif)</label><input class="input" name="thumb" placeholder="https://…/miniature.jpg"></div>
+      <div class="field"><label>Mots-clés (séparés par des virgules)</label><input class="input" name="tags" placeholder="anime, pluie, nuit"></div>
+      <div class="field"><label>Type</label><div data-type></div></div>
+      <div class="foot"><button class="btn ghost" data-close>Annuler</button><button class="btn primary" data-ok>${icon("plus")}<span>Ajouter</span></button></div>`);
+    let type = "video";
+    $("[data-type]", m).appendChild(seg([{ v: "video", label: "Vidéo", icon: "film" }, { v: "image", label: "Image", icon: "image" }], type, (v) => (type = v)));
+    const urlIn = $('[name="url"]', m);
+    urlIn.addEventListener("input", () => { if (/\.(png|jpe?g|webp|gif|avif)(\?|$)/i.test(urlIn.value)) { type = "image"; $$("[data-type] button", m).forEach((b) => b.classList.toggle("on", b.dataset.v === "image")); placeBlob($("[data-type] .seg", m)); } });
+    $("[data-ok]", m).onclick = async () => {
+      const url = urlIn.value.trim();
+      if (!/^https?:\/\//i.test(url)) { toast("Le lien doit commencer par https://", "err"); return; }
+      await call("addCatalog", { url, title: $('[name="title"]', m).value.trim() || url.split("/").pop(), thumb: $('[name="thumb"]', m).value.trim(), tags: $('[name="tags"]', m).value, type });
+      m.close();
+      toast("Ajouté à ton catalogue", "ok", "link");
+      if (st.page === "discover" && st.discover.source === "catalog") { resetDiscover(); renderResults(); }
+    };
+  }
+
+  function modal(inner, wide) {
+    const wrap = h(`<div class="modal-wrap"><div class="modal glass ${wide ? "wide" : ""}">${inner}</div></div>`);
+    wrap.close = () => { wrap.style.animation = "fadeIn .2s reverse forwards"; setTimeout(() => wrap.remove(), 200); };
+    wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.closest("[data-close]")) wrap.close(); });
+    $("#modal-root").appendChild(wrap);
+    setTimeout(() => $("input", wrap)?.focus(), 80);
+    return wrap;
+  }
+
+  // ======================================================================
+  // YOUTUBE: paste a link, pick the part to keep
+  // ======================================================================
+  const fmtT = (s) => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; const h = Math.floor(m / 60); const ss = r.toFixed(1).padStart(4, "0"); return h ? `${h}:${String(m % 60).padStart(2, "0")}:${ss}` : `${m}:${ss}`; };
+  const parseT = (v) => { const p = String(v).trim().replace(",", ".").split(":").map(Number); if (p.some(isNaN)) return NaN; return p.reduce((a, x) => a * 60 + x, 0); };
+  const isYT = (u) => /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(String(u || "").trim());
+
+  function openYouTube(prefill) {
+    const m = modal(`<h2 style="display:flex;align-items:center;gap:10px">${icon("film")}Importer depuis YouTube</h2>
+      <div class="sub">Colle le lien d'une vidéo, choisis le passage à garder. Hikari ne conserve que ce passage, découpé proprement pour tourner en boucle sur ton bureau.</div>
+      <div style="display:flex;gap:8px"><label class="search glass" style="max-width:none;min-width:0">${icon("link")}<input data-url placeholder="https://www.youtube.com/watch?v=…" value="${esc(prefill || "")}"></label><button class="btn primary" data-go style="height:44px">${icon("search")}<span>Analyser</span></button></div>
+      <div data-body></div>`, true);
+    const body = $("[data-body]", m), urlIn = $("[data-url]", m);
+    let yt = null; // { url, info, start, end, height, audio, frame, cur }
+    const analyse = async () => {
+      const url = urlIn.value.trim();
+      if (!isYT(url)) { toast("Colle un lien youtube.com ou youtu.be", "err"); return; }
+      body.innerHTML = `<div class="skeleton" style="aspect-ratio:16/9;margin-top:6px"></div>`;
+      try {
+        const info = await call("ytInfo", { url });
+        if (info && info.needTools) return showTools(info.tools);
+        showEditor(url, info);
+      } catch (e) {
+        body.innerHTML = "";
+        body.appendChild(h(`<div class="empty" style="padding:30px"><div><div class="big">${icon("x")}</div><h3>Impossible de lire cette vidéo</h3><p>${esc(e.message)}</p></div></div>`));
+      }
+    };
+    $("[data-go]", m).onclick = analyse;
+    urlIn.addEventListener("keydown", (e) => { if (e.key === "Enter") analyse(); });
+    urlIn.addEventListener("paste", () => setTimeout(() => { if (isYT(urlIn.value)) analyse(); }, 30));
+
+    function showTools(t) {
+      body.innerHTML = "";
+      const e = h(`<div class="empty" style="padding:30px"><div><div class="big">${icon("download")}</div>
+        <h3>Deux outils gratuits sont nécessaires</h3>
+        <p>Hikari utilise <b>yt-dlp</b> (lecture YouTube) et <b>ffmpeg</b> (découpe vidéo). Manquant : ${[!t.ytdlp && "yt-dlp", !t.ffmpeg && "ffmpeg"].filter(Boolean).join(" et ")}. Ils seront installés avec winget, l'installateur officiel de Windows.</p>
+        <div class="row"><button class="btn primary">${icon("download")}<span>Installer les outils</span></button></div></div></div>`);
+      $("button", e).onclick = async (ev) => {
+        const b = ev.currentTarget; b.disabled = true; $("span", b).textContent = "Installation en cours…";
+        try { await call("ytInstallTools"); toast("Outils installés", "ok", "check"); analyse(); }
+        catch (err) { toast(err.message, "err"); b.disabled = false; $("span", b).textContent = "Réessayer"; }
+      };
+      body.appendChild(e);
+    }
+
+    function showEditor(url, info) {
+      const dur = info.duration;
+      const heights = [720, 1080, 1440, 2160].filter((x) => !info.heights || !info.heights.length || info.heights.some((y) => y >= x * 0.9));
+      if (!heights.length) heights.push(720);
+      const mon = targetMonitor();
+      const wantH = mon ? Math.min(mon.w, mon.h) >= 1400 ? 1440 : 1080 : 1080;
+      yt = { url, info, start: 0, end: Math.min(dur, 30), height: heights.includes(wantH) ? wantH : heights[heights.length - 1], audio: false, cur: 0 };
+      body.innerHTML = `
+        <div style="display:grid;grid-template-columns:1.35fr 1fr;gap:18px;margin-top:4px">
+          <div style="border-radius:16px;overflow:hidden;background:#000;aspect-ratio:16/9;box-shadow:0 0 0 1px rgba(255,255,255,.12);position:relative">
+            <iframe data-player allow="autoplay; encrypted-media" style="position:absolute;inset:0;width:100%;height:100%;border:0"></iframe>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:12px;min-width:0">
+            <div><b style="font-size:15px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(info.title)}">${esc(info.title)}</b><small style="color:var(--ink-3)">${esc(info.uploader || "")} · ${fmtT(dur)}</small></div>
+            <div class="section-title" style="margin:0">Qualité max</div><div data-q></div>
+            <div class="row-line"><div class="lbl"><b>Garder le son</b><small>Sinon la vidéo est muette (plus léger)</small></div><div data-a></div></div>
+          </div>
+        </div>
+        <div class="yt-timeline">
+          <div class="yt-track"><div class="yt-fill"></div><div class="yt-head"></div></div>
+          <input type="range" data-s min="0" max="${dur}" step="0.1" value="${yt.start}">
+          <input type="range" data-e min="0" max="${dur}" step="0.1" value="${yt.end}">
+        </div>
+        <div class="yt-times">
+          <div class="field"><label>Début</label><input class="input" data-ts value="${fmtT(yt.start)}"></div>
+          <button class="btn sm" data-setstart title="Placer le début à la position du lecteur">${icon("download")}<span>Ici</span></button>
+          <div class="yt-len"><span data-len></span><small>sélection</small></div>
+          <button class="btn sm" data-setend title="Placer la fin à la position du lecteur">${icon("download")}<span>Ici</span></button>
+          <div class="field"><label>Fin</label><input class="input" data-te value="${fmtT(yt.end)}"></div>
+        </div>
+        <div class="foot" style="align-items:center">
+          <button class="btn" data-preview>${icon("play", "fill")}<span>Voir le passage en boucle</span></button>
+          <div style="flex:1"></div>
+          <button class="btn" data-dl>${icon("download")}<span>Ajouter à la bibliothèque</span></button>
+          <button class="btn primary" data-apply>${icon("sparkles")}<span>Télécharger et appliquer sur ${esc(targetLabel())}</span></button>
+        </div>`;
+      $("[data-q]", body).appendChild(seg(heights.map((x) => ({ v: String(x), label: x === 2160 ? "4K" : x + "p" })), String(yt.height), (v) => (yt.height = +v)));
+      $("[data-a]", body).appendChild(toggle(false, (v) => (yt.audio = v)));
+
+      // --- YouTube player (IFrame API over postMessage)
+      const frame = $("[data-player]", body);
+      frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(info.id)}?enablejsapi=1&playsinline=1&rel=0&modestbranding=1&mute=1&start=0&origin=${encodeURIComponent(location.origin)}`;
+      const cmd = (func, args = []) => { try { frame.contentWindow.postMessage(JSON.stringify({ event: "command", func, args }), "*"); } catch { } };
+      frame.addEventListener("load", () => { try { frame.contentWindow.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), "*"); } catch { } });
+      let looping = false;
+      const onYT = (e) => {
+        if (e.source !== frame.contentWindow) return;
+        let d; try { d = typeof e.data === "string" ? JSON.parse(e.data) : e.data; } catch { return; }
+        if (d && d.info && typeof d.info.currentTime === "number") {
+          yt.cur = d.info.currentTime;
+          $(".yt-head", body).style.left = (yt.cur / dur) * 100 + "%";
+          if (looping && (yt.cur >= yt.end || yt.cur < yt.start - 0.5)) cmd("seekTo", [yt.start, true]);
+        }
+      };
+      window.addEventListener("message", onYT);
+      const obs = new MutationObserver(() => { if (!document.body.contains(m)) { window.removeEventListener("message", onYT); obs.disconnect(); } });
+      obs.observe($("#modal-root"), { childList: true });
+
+      // --- dual range
+      const sIn = $("[data-s]", body), eIn = $("[data-e]", body), ts = $("[data-ts]", body), te = $("[data-te]", body);
+      const paint = () => {
+        $(".yt-fill", body).style.left = (yt.start / dur) * 100 + "%";
+        $(".yt-fill", body).style.width = ((yt.end - yt.start) / dur) * 100 + "%";
+        const len = yt.end - yt.start;
+        $("[data-len]", body).textContent = len.toFixed(1) + " s";
+        $("[data-len]", body).style.color = len > 120 ? "#fda4af" : "";
+        $(".yt-len small", body).textContent = len > 120 ? "long : fichier lourd" : "sélection";
+      };
+      const setStart = (v, seek = true) => { yt.start = Math.max(0, Math.min(v, yt.end - 1)); sIn.value = yt.start; ts.value = fmtT(yt.start); paint(); if (seek) cmd("seekTo", [yt.start, true]); };
+      const setEnd = (v, seek = true) => { yt.end = Math.min(dur, Math.max(v, yt.start + 1)); eIn.value = yt.end; te.value = fmtT(yt.end); paint(); if (seek) cmd("seekTo", [Math.max(yt.start, yt.end - 2), true]); };
+      sIn.addEventListener("input", () => setStart(+sIn.value));
+      eIn.addEventListener("input", () => setEnd(+eIn.value));
+      ts.addEventListener("change", () => { const v = parseT(ts.value); isNaN(v) ? (ts.value = fmtT(yt.start)) : setStart(v); });
+      te.addEventListener("change", () => { const v = parseT(te.value); isNaN(v) ? (te.value = fmtT(yt.end)) : setEnd(v); });
+      $("[data-setstart]", body).onclick = () => setStart(yt.cur, false);
+      $("[data-setend]", body).onclick = () => setEnd(yt.cur, false);
+      $("[data-preview]", body).onclick = (e) => {
+        looping = !looping;
+        const b = e.currentTarget;
+        b.classList.toggle("primary", looping);
+        $("span", b).textContent = looping ? "Arrêter la boucle" : "Voir le passage en boucle";
+        if (looping) { cmd("seekTo", [yt.start, true]); cmd("playVideo"); } else cmd("pauseVideo");
+      };
+      paint();
+
+      const go = async (apply, btn) => {
+        const key = "youtube:" + info.id;
+        st.downloads.set(key, 0);
+        cmd("pauseVideo");
+        const over = h(`<div class="yt-progress">${ringHtml(0)}<b>Téléchargement puis découpe…</b><small>${fmtT(yt.start)} → ${fmtT(yt.end)} · ${yt.height === 2160 ? "4K" : yt.height + "p"}${yt.audio ? " · avec son" : ""}</small><button class="btn sm" data-cancel>${icon("x")}<span>Annuler</span></button></div>`);
+        $(".modal", m).appendChild(over);
+        $("[data-cancel]", over).onclick = () => call("cancelDownload", { key });
+        const onProg = ({ key: k, progress }) => { if (k !== key) return; const C = 2 * Math.PI * 26; $(".fgc", over).style.strokeDashoffset = C * (1 - progress); $(".progress span", over).textContent = Math.round(progress * 100) + "%"; };
+        (listeners.download ||= []).push(onProg);
+        try {
+          const item = await call("ytDownload", { url, info, start: yt.start, end: yt.end, height: yt.height, audio: yt.audio, apply: apply ? st.target : "" });
+          if (!libById(item.id)) st.library.unshift(item);
+          updateNavCount();
+          burstFrom(btn);
+          toast(apply ? `Appliqué sur ${targetLabel()}` : "Passage ajouté à ta bibliothèque", "ok", apply ? "sparkles" : "download");
+          m.close();
+          if (st.page === "library") renderLibGrid();
+        } catch (e) {
+          over.remove();
+          if (!/annul|cancel/i.test(e.message)) toast("Échec : " + e.message, "err");
+        } finally {
+          st.downloads.delete(key);
+          listeners.download = listeners.download.filter((f) => f !== onProg);
+        }
+      };
+      $("[data-dl]", body).onclick = (e) => go(false, e.currentTarget);
+      $("[data-apply]", body).onclick = (e) => go(true, e.currentTarget);
+    }
+
+    if (prefill) analyse();
+  }
+
+  // Paste a YouTube link anywhere (outside a text field) to open the importer.
+  document.addEventListener("paste", (e) => {
+    if (e.target.closest && e.target.closest("input, textarea")) return;
+    const t = (e.clipboardData && e.clipboardData.getData("text")) || "";
+    if (isYT(t)) { e.preventDefault(); openYouTube(t.trim()); }
+  });
+
+  // ======================================================================
+  // LIBRARY
+  // ======================================================================
+  const TYPE_LABEL = { video: "Vidéo", image: "Image", html: "Web", shader: "Shader" };
+  const TYPE_ICON = { video: "film", image: "image", html: "code", shader: "wand" };
+
+  PAGES.library = (el) => {
+    el.appendChild(h(`<div class="hero"><div><h1>Bibliothèque</h1><p>Tous tes fonds : téléchargés, importés et générés. Glisse une carte sur un écran (en bas à gauche) pour l'y appliquer.</p></div></div>`));
+    const tb = h(`<div class="toolbar"></div>`);
+    const f = h(`<div class="glass pill" style="padding:4px;height:44px;display:flex;align-items:center"></div>`);
+    f.appendChild(seg([{ v: "all", label: "Tout" }, { v: "fav", label: "Favoris", icon: "heart" }, { v: "video", label: "Vidéos" }, { v: "image", label: "Images" }, { v: "html", label: "Web" }, { v: "shader", label: "Shaders" }], st.libFilter, (v) => { st.libFilter = v; renderLibGrid(); }));
+    tb.appendChild(f);
+    const search = h(`<label class="search glass" style="min-width:220px;max-width:320px">${icon("search")}<input placeholder="Filtrer…" value="${esc(st.libQuery)}"></label>`);
+    $("input", search).addEventListener("input", debounce((e) => { st.libQuery = e.target.value.trim().toLowerCase(); renderLibGrid(); }, 200));
+    tb.appendChild(search);
+    tb.appendChild(h(`<div class="grow"></div>`));
+    const imp = h(`<button class="btn primary">${icon("upload")}<span>Importer des fichiers</span></button>`);
+    imp.onclick = () => doImport({});
+    const impF = h(`<button class="btn">${icon("code")}<span>Dossier web</span></button>`);
+    impF.title = "Importer un fond d'écran HTML (dossier contenant index.html)";
+    impF.onclick = () => doImport({ folder: true });
+    const ytb = h(`<button class="btn">${icon("film")}<span>Lien YouTube</span></button>`);
+    ytb.onclick = () => openYouTube();
+    tb.append(ytb, impF, imp);
+    el.appendChild(tb);
+    el.appendChild(h(`<div id="libgrid"></div>`));
+    renderLibGrid();
+  };
+
+  function liveOn(itemId) { return st.monitors.filter((m) => m.itemId === itemId); }
+
+  function renderLibGrid() {
+    const box = $("#libgrid");
+    if (!box) return;
+    stopShaderPreview();
+    box.innerHTML = "";
+    let items = st.library.slice();
+    if (st.libFilter === "fav") items = items.filter((i) => i.favorite);
+    else if (st.libFilter !== "all") items = items.filter((i) => i.type === st.libFilter);
+    if (st.libQuery) items = items.filter((i) => (i.title || "").toLowerCase().includes(st.libQuery));
+    if (!items.length) {
+      box.appendChild(h(`<div class="empty glass"><div><div class="big">${icon(st.libFilter === "fav" ? "heart" : "grid")}</div><h3>${st.libFilter === "fav" ? "Pas encore de favoris" : "Rien ici pour l'instant"}</h3><p>${st.libFilter === "fav" ? "Clique sur le cœur d'un fond pour le retrouver ici et le faire tourner avec « Suivant »." : "Télécharge des fonds depuis Découvrir ou glisse tes propres fichiers dans la fenêtre."}</p></div></div>`));
+      return;
+    }
+    const grid = h(`<div class="grid"></div>`);
+    items.forEach((it, i) => grid.appendChild(libCard(it, i)));
+    box.appendChild(grid);
+  }
+
+  function libCard(it, i) {
+    const live = liveOn(it.id);
+    const c = h(`<div class="card" style="--i:${Math.min(i, 16)}" data-id="${esc(it.id)}" draggable="true">
+      <div class="thumb"></div><div class="shade"></div><div class="sheen"></div><div class="rim"></div>
+      <div class="badges"><span class="badge">${icon(TYPE_ICON[it.type])}${TYPE_LABEL[it.type]}</span>${live.length ? `<span class="badge live">${esc(live.map((m) => m.name.replace("Écran ", "É")).join(" · "))}</span>` : ""}</div>
+      <button class="fav ${it.favorite ? "on" : ""}" data-act="fav" title="Favori">${icon("heart")}</button>
+      <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(it.source === "builtin" ? "Hikari · temps réel" : it.source === "local" ? "Importé" : it.source === "wallhaven" ? "Anime · wallhaven" : it.source)}${it.sizeBytes ? " · " + fmtBytes(it.sizeBytes) : ""}</small></div>
+        <div class="acts"><button class="btn sm icon" data-act="edit" title="Personnaliser">${icon("sliders")}</button><button class="btn sm primary" data-act="apply">${icon("play", "fill")}<span>Appliquer</span></button></div></div></div>`);
+    const th = $(".thumb", c);
+    th.setAttribute("style", itemThumbStyle(it));
+    th.style.backgroundSize = "cover"; th.style.backgroundPosition = "center";
+    if (it.type === "video" && !it.thumbUrl && it.mediaUrl) {
+      const v = h(`<video class="thumb" muted preload="metadata" style="width:100%;height:100%;object-fit:cover"></video>`);
+      v.src = it.mediaUrl + "#t=1.5";
+      th.replaceWith(v);
+    }
+    if (it.type === "video" && it.mediaUrl) c.dataset.preview = it.mediaUrl;
+    if (it.type === "shader") c.dataset.shader = it.shaderId;
+    if (it.type === "html") $(".thumb", c).innerHTML = `<div style="position:absolute;inset:0;display:grid;place-items:center;opacity:.5">${icon("code")}</div>`;
+    c.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/hikari-item", it.id); e.dataTransfer.effectAllowed = "copy"; stopPreview(c); });
+    c.addEventListener("click", async (e) => {
+      const act = e.target.closest("[data-act]")?.dataset.act;
+      if (act === "fav") {
+        it.favorite = !it.favorite;
+        e.target.closest(".fav").classList.toggle("on", it.favorite);
+        if (it.favorite) burstFrom(e.target.closest(".fav"));
+        await call("favorite", { itemId: it.id, value: it.favorite });
+        return;
+      }
+      if (act === "apply") {
+        await call("apply", { itemId: it.id, monitor: st.target });
+        burstFrom(e.target.closest("button"));
+        toast(`Appliqué sur ${targetLabel()}`, "ok", "sparkles");
+        return;
+      }
+      openDrawer(it);
+    });
+    return c;
+  }
+
+  async function doImport(args, files) {
+    try {
+      const added = await call("import", args, files);
+      if (added && added.length) {
+        added.forEach((a) => { if (!libById(a.id)) st.library.unshift(a); });
+        updateNavCount();
+        toast(added.length === 1 ? `« ${added[0].title} » importé` : `${added.length} fonds importés`, "ok", "upload");
+        if (st.page !== "library") go("library"); else renderLibGrid();
+      } else if (files && files.length) toast("Aucun fichier compatible (vidéo, image, GIF, HTML)", "err");
+    } catch (e) { toast("Import impossible : " + e.message, "err"); }
+  }
+
+  // file drop anywhere on the window
+  let dragDepth = 0;
+  const isFileDrag = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+  window.addEventListener("dragenter", (e) => { if (!isFileDrag(e)) return; dragDepth++; $("#dropzone").classList.add("on"); $(".dz-icon").innerHTML = icon("upload"); });
+  window.addEventListener("dragleave", (e) => { if (!isFileDrag(e)) return; if (--dragDepth <= 0) { dragDepth = 0; $("#dropzone").classList.remove("on"); } });
+  window.addEventListener("dragover", (e) => { if (isFileDrag(e)) e.preventDefault(); });
+  window.addEventListener("drop", (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    dragDepth = 0; $("#dropzone").classList.remove("on");
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length) doImport({}, files);
+  });
+
+  // ======================================================================
+  // CUSTOMIZE DRAWER
+  // ======================================================================
+  const DEF = {
+    fit: "cover", posX: 50, posY: 50, speed: 1, volume: 0, brightness: 1, saturation: 1, contrast: 1, hue: 0, blur: 0, vignette: 0.25,
+    effect: "none", effectDensity: 0.5, effectSpeed: 1, effectColor: "", parallax: 0, kenburns: false, audioReact: 0,
+    visualizer: "none", vizColor: "#c084fc", vizPosition: 85, vizScale: 1, intensity: 1,
+  };
+  const dw = { item: null, cur: null, frame: null, tab: "look", sim: 0 };
+
+  function openDrawer(it) {
+    dw.item = it;
+    dw.cur = Object.assign({}, DEF, it.settings || {});
+    dw.tab = "look";
+    const m = targetMonitor() || { w: 16, h: 9 };
+    const ratio = m.w / m.h;
+    const drawer = $("#drawer");
+    drawer.innerHTML = `
+      <div class="dw-head"><input value="${esc(it.title)}" title="Renommer" ${it.source === "builtin" ? "readonly" : ""}><button class="btn icon ghost" data-close>${icon("x")}</button></div>
+      <div class="dw-preview" style="aspect-ratio:${ratio};${ratio < 1 ? "height:300px;margin:0 auto;width:auto" : ""}"><iframe src="../renderer/renderer.html?preview=1" title="Aperçu"></iframe><span class="badge sim" style="display:none">${icon("music")}Audio simulé</span></div>
+      <div class="dw-tabs"></div>
+      <div class="dw-body"></div>
+      <div class="dw-foot">
+        ${it.source !== "builtin" ? `<button class="btn danger" data-del>${icon("trash")}<span>Supprimer</span></button>` : ""}
+        <button class="btn ghost" data-reset>${icon("refresh")}<span>Réinitialiser</span></button>
+        <div class="grow"></div>
+        <button class="btn primary" data-apply>${icon("play", "fill")}<span>Appliquer sur ${esc(targetLabel())}</span></button>
+      </div>`;
+    dw.frame = $("iframe", drawer);
+    dw.frame.addEventListener("load", () => postPreview({ t: "load", item: { type: it.type, url: it.mediaUrl, shaderId: it.shaderId, id: it.id }, settings: dw.cur, widgets: layoutOf(it), fps: 60, renderScale: 0.6 }));
+    const tabs = [{ v: "look", label: "Rendu", icon: "eye" }];
+    if (it.type !== "html") tabs.push({ v: "fx", label: "Effets", icon: "sparkles" }, { v: "motion", label: "Mouvement", icon: "compass" });
+    tabs.push({ v: "audio", label: "Audio", icon: "music" });
+    const tw = h(`<div class="glass pill" style="padding:4px;display:inline-flex"></div>`);
+    tw.appendChild(seg(tabs, dw.tab, (v) => { dw.tab = v; renderDrawerBody(); }));
+    $(".dw-tabs", drawer).appendChild(tw);
+    renderDrawerBody();
+
+    const title = $(".dw-head input", drawer);
+    title.addEventListener("change", async () => { it.title = title.value.trim() || it.title; await call("updateItem", { itemId: it.id, title: it.title }); });
+    $("[data-close]", drawer).onclick = closeDrawer;
+    $("[data-reset]", drawer).onclick = () => { dw.cur = Object.assign({}, DEF); pushSettings(true); renderDrawerBody(); };
+    $("[data-apply]", drawer).onclick = async (e) => { await call("apply", { itemId: it.id, monitor: st.target }); burstFrom(e.currentTarget); toast(`Appliqué sur ${targetLabel()}`, "ok", "sparkles"); };
+    const del = $("[data-del]", drawer);
+    if (del) del.onclick = () => {
+      const m2 = modal(`<h2>Supprimer « ${esc(it.title)} » ?</h2><div class="sub">Le fichier sera effacé de ton PC. Tu pourras le retélécharger depuis Découvrir.</div><div class="foot"><button class="btn ghost" data-close>Annuler</button><button class="btn primary" data-ok style="background:linear-gradient(135deg,#f43f5e,#be123c)">${icon("trash")}<span>Supprimer</span></button></div>`);
+      $("[data-ok]", m2).onclick = async () => {
+        await call("remove", { itemId: it.id });
+        st.library = st.library.filter((x) => x.id !== it.id);
+        m2.close(); closeDrawer(); updateNavCount();
+        if (st.page === "library") renderLibGrid();
+        toast("Supprimé", "ok", "trash");
+      };
+    };
+    $("#drawer-scrim").classList.add("on");
+    drawer.classList.add("on");
+  }
+
+  function closeDrawer() {
+    $("#drawer").classList.remove("on");
+    $("#drawer-scrim").classList.remove("on");
+    clearInterval(dw.sim); dw.sim = 0;
+    setTimeout(() => { if (!$("#drawer").classList.contains("on")) $("#drawer").innerHTML = ""; }, 600);
+    dw.item = null;
+  }
+  $("#drawer-scrim").addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const m = $$(".modal-wrap").pop();
+    if (m) { m.close ? m.close() : m.remove(); return; }
+    if (dw.item) closeDrawer();
+  });
+
+  function postPreview(msg) { try { dw.frame?.contentWindow?.postMessage({ hikariHost: msg }, "*"); } catch { } }
+
+  const persist = debounce(async () => {
+    if (!dw.item) return;
+    const it = dw.item;
+    it.settings = Object.assign({}, dw.cur);
+    await call("updateItem", { itemId: it.id, settings: it.settings });
+  }, 160);
+
+  function pushSettings(now) {
+    postPreview({ t: "settings", settings: dw.cur });
+    updateSim();
+    persist();
+    if (now) persist();
+  }
+
+  // Fake beat so audio-reactive settings can be previewed without music.
+  function updateSim() {
+    const needs = dw.cur.audioReact > 0 || dw.cur.visualizer !== "none";
+    const badge = $(".dw-preview .sim");
+    if (badge) badge.style.display = needs ? "" : "none";
+    if (needs && !dw.sim) {
+      const t0 = performance.now();
+      dw.sim = setInterval(() => {
+        const t = (performance.now() - t0) / 1000;
+        const beat = Math.pow(Math.max(0, Math.sin(t * Math.PI * 2 * 2)), 8);
+        const b = Array.from({ length: 48 }, (_, i) => Math.max(0, Math.min(1, (i < 8 ? beat * 0.9 : 0.15 + 0.35 * Math.abs(Math.sin(t * 3 + i * 0.45))) * (1 - i / 70) + Math.random() * 0.05)));
+        postPreview({ t: "audio", b, bass: beat * 0.9, mid: 0.4 + 0.2 * Math.sin(t * 3), high: 0.3 + 0.2 * Math.sin(t * 5) });
+      }, 33);
+    } else if (!needs && dw.sim) { clearInterval(dw.sim); dw.sim = 0; }
+  }
+
+  function renderDrawerBody() {
+    const body = $("#drawer .dw-body");
+    if (!body) return;
+    body.innerHTML = "";
+    body.style.animation = "none"; void body.offsetWidth; body.style.animation = "pageIn .5s var(--ease-out) both";
+    const it = dw.item, S = dw.cur;
+    const set = (k) => (v) => { S[k] = v; pushSettings(); };
+    const pct = (v) => Math.round(v * 100) + " %";
+    const x = (v) => "×" + v.toFixed(2);
+    const deg = (v) => Math.round(v) + "°";
+    const px = (v) => v.toFixed(1) + " px";
+    const add = (...els) => els.forEach((e) => body.appendChild(e));
+    const title = (t) => h(`<div class="section-title">${esc(t)}</div>`);
+
+    if (dw.tab === "look") {
+      if (it.type === "video" || it.type === "image") {
+        add(title("Cadrage"));
+        const w = h(`<div class="glass pill" style="padding:4px;display:inline-flex;align-self:flex-start"></div>`);
+        w.appendChild(seg([{ v: "cover", label: "Remplir" }, { v: "contain", label: "Ajuster" }, { v: "fill", label: "Étirer" }], S.fit, set("fit")));
+        add(w,
+          range("Position horizontale", S.posX, 0, 100, 1, (v) => v + " %", set("posX")),
+          range("Position verticale", S.posY, 0, 100, 1, (v) => v + " %", set("posY")));
+      }
+      if (it.type === "video") add(title("Lecture"), range("Vitesse", S.speed, 0.25, 2, 0.05, x, set("speed")), range("Son de la vidéo", S.volume, 0, 1, 0.01, (v) => (v === 0 ? "Muet" : pct(v)), set("volume")));
+      if (it.type === "shader") add(title("Shader"), range("Vitesse d'animation", S.speed, 0.1, 3, 0.05, x, set("speed")), range("Intensité", S.intensity, 0.3, 1.6, 0.01, pct, set("intensity")));
+      add(title("Couleurs"),
+        range("Luminosité", S.brightness, 0.3, 1.6, 0.01, pct, set("brightness")),
+        range("Saturation", S.saturation, 0, 2, 0.01, pct, set("saturation")),
+        range("Contraste", S.contrast, 0.5, 1.6, 0.01, pct, set("contrast")),
+        range("Teinte", S.hue, -180, 180, 1, deg, set("hue")),
+        range("Flou", S.blur, 0, 20, 0.5, px, set("blur")),
+        range("Vignette", S.vignette, 0, 1, 0.01, pct, set("vignette")));
+    }
+
+    if (dw.tab === "fx") {
+      add(title("Particules"));
+      const FX = [["none", "Aucun", "none"], ["sakura", "Sakura", "petal"], ["rain", "Pluie", "rain"], ["snow", "Neige", "snow"], ["fireflies", "Lucioles", "firefly"], ["stars", "Étoiles", "star"], ["embers", "Braises", "flame"]];
+      const g = h(`<div class="opt-grid"></div>`);
+      for (const [v, l, ic] of FX) {
+        const b = h(`<button class="opt ${S.effect === v ? "on" : ""}">${icon(ic)}<span>${l}</span></button>`);
+        b.onclick = () => { S.effect = v; $$(".opt", g).forEach((o) => o.classList.toggle("on", o === b)); pushSettings(); };
+        g.appendChild(b);
+      }
+      add(g,
+        range("Densité", S.effectDensity, 0.05, 1, 0.01, pct, set("effectDensity")),
+        range("Vitesse", S.effectSpeed, 0.2, 2.5, 0.05, x, set("effectSpeed")));
+      const colorRow = h(`<div class="row-line"><div class="lbl"><b>Couleur</b><small>Laisse « Auto » pour la couleur naturelle de l'effet</small></div><div style="display:flex;gap:8px;align-items:center"><input type="color" value="${S.effectColor || "#ffb3d4"}"><button class="btn sm">Auto</button></div></div>`);
+      $("input", colorRow).addEventListener("input", (e) => { S.effectColor = e.target.value; pushSettings(); });
+      $("button", colorRow).onclick = () => { S.effectColor = ""; pushSettings(); };
+      add(colorRow);
+    }
+
+    if (dw.tab === "motion") {
+      add(title("Profondeur"),
+        range("Parallaxe à la souris", S.parallax, 0, 1, 0.01, (v) => (v === 0 ? "Désactivée" : pct(v)), set("parallax")));
+      const kb = h(`<div class="row-line"><div class="lbl"><b>Zoom cinématique</b><small>Lent travelling façon générique d'anime (effet Ken Burns)</small></div></div>`);
+      kb.appendChild(toggle(S.kenburns, set("kenburns")));
+      add(kb);
+      add(h(`<div class="note" style="text-align:left;margin:0">Bouge la souris sur l'aperçu pour tester la parallaxe.</div>`));
+    }
+
+    if (dw.tab === "audio") {
+      if (it.type === "html") add(h(`<div class="note" style="text-align:left;margin:0">Les fonds web reçoivent le spectre audio via <code>window.addEventListener("message")</code> (message <code>{hikari:"audio", bands, bass, mid, high}</code>).</div>`));
+      add(title("Réaction à la musique"),
+        range("Intensité de la réaction", S.audioReact, 0, 1, 0.01, (v) => (v === 0 ? "Désactivée" : pct(v)), set("audioReact")));
+      add(title("Visualiseur"));
+      const VZ = [["none", "Aucun", "none"], ["bars", "Barres", "bars"], ["ring", "Anneau", "ring"], ["wave", "Onde", "wave"]];
+      const g = h(`<div class="opt-grid"></div>`);
+      for (const [v, l, ic] of VZ) {
+        const b = h(`<button class="opt ${S.visualizer === v ? "on" : ""}">${icon(ic)}<span>${l}</span></button>`);
+        b.onclick = () => { S.visualizer = v; $$(".opt", g).forEach((o) => o.classList.toggle("on", o === b)); pushSettings(); };
+        g.appendChild(b);
+      }
+      add(g);
+      const colorRow = h(`<div class="row-line"><div class="lbl"><b>Couleur du visualiseur</b></div><input type="color" value="${S.vizColor}"></div>`);
+      $("input", colorRow).addEventListener("input", (e) => { S.vizColor = e.target.value; pushSettings(); });
+      add(colorRow,
+        range("Position verticale", S.vizPosition, 30, 97, 1, (v) => v + " %", set("vizPosition")),
+        range("Taille", S.vizScale, 0.5, 1.8, 0.01, x, set("vizScale")));
+    }
+  }
+
+  // ======================================================================
+  // SCREENS
+  // ======================================================================
+  PAGES.screens = (el) => {
+    if (!st.selMonitor || !st.monitors.some((m) => m.id === st.selMonitor)) st.selMonitor = (st.monitors.find((m) => m.primary) || st.monitors[0] || {}).id;
+    el.appendChild(h(`<div class="hero"><div><h1>Écrans</h1><p>Chaque écran a son propre fond. Clique sur un écran pour le régler, ou glisses-y une carte de ta bibliothèque.</p></div></div>`));
+    const stage = h(`<div class="screens-stage glass"><div class="screens-inner"></div></div>`);
+    el.appendChild(stage);
+    const inner = $(".screens-inner", stage);
+    const W = 760, H = 290;
+    inner.style.width = W + "px"; inner.style.height = H + "px";
+    const L = layoutScreens(st.monitors, W, H, 10);
+    for (const m of st.monitors) {
+      const it = libById(m.itemId);
+      const s = h(`<div class="scr ${m.id === st.selMonitor ? "sel" : ""}"><div class="face"></div><div class="tag"><b>${esc(m.name)}</b> · ${m.w}×${m.h}${m.primary ? " · principal" : ""}</div>${m.paused ? '<div class="pz">EN PAUSE</div>' : ""}</div>`);
+      $(".face", s).setAttribute("style", itemThumbStyle(it) + ";background-size:cover;background-position:center");
+      const gap = 14;
+      Object.assign(s.style, { left: L.ox + m.x * L.s + gap / 2 + "px", top: L.oy + m.y * L.s + gap / 2 - 14 + "px", width: m.w * L.s - gap + "px", height: m.h * L.s - gap + "px" });
+      s.onclick = () => { st.selMonitor = m.id; render(); };
+      bindDrop(s, m.id);
+      inner.appendChild(s);
+    }
+
+    const m = st.monitors.find((x) => x.id === st.selMonitor);
+    if (!m) return;
+    const it = libById(m.itemId);
+    const cols = h(`<div class="two-col"></div>`);
+    const left = h(`<div class="panel glass" style="display:flex;gap:16px;align-items:center">
+      <div style="width:150px;aspect-ratio:${m.w}/${m.h};max-height:150px;border-radius:12px;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.12);${itemThumbStyle(it)};background-size:cover;background-position:center"></div>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:10px">
+        <div><div class="section-title">${esc(m.name)} · en ce moment</div><h3 style="font-size:19px;margin-top:4px">${esc(it ? it.title : "—")}</h3>${m.playlistId ? `<small style="color:var(--ink-3)">Playlist « ${esc((st.playlists.find((p) => p.id === m.playlistId) || {}).name || "")} »</small>` : ""}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn primary" data-a="edit">${icon("sliders")}<span>Personnaliser</span></button>
+          <button class="btn" data-a="next">${icon("next")}<span>Suivant</span></button>
+          <button class="btn" data-a="pick">${icon("grid")}<span>Changer</span></button>
+          <button class="btn" data-a="all" title="Mettre ce fond sur tous les écrans">${icon("monitor")}<span>Partout</span></button>
+          <button class="btn" data-a="widgets">${icon("sparkles")}<span>Widgets</span></button>
+        </div></div></div>`);
+    left.onclick = async (e) => {
+      const a = e.target.closest("[data-a]")?.dataset.a;
+      if (a === "edit" && it) { st.target = m.id; renderTargetPicker(); openDrawer(it); }
+      if (a === "next") await call("next", { monitor: m.id });
+      if (a === "widgets") { studio.monitor = m.id; studio.itemId = m.itemId; go("widgets"); }
+      if (a === "pick") { st.target = m.id; renderTargetPicker(); go("library"); }
+      if (a === "all" && it) { await call("apply", { itemId: it.id, monitor: "all" }); burstFrom(e.target.closest("button")); toast("Appliqué sur tous les écrans", "ok", "sparkles"); }
+    };
+    const right = h(`<div class="panel glass" style="display:flex;flex-direction:column;gap:12px">
+      <div class="section-title">Playlist sur cet écran</div>
+      <select class="input"><option value="">Aucune : fond fixe</option>${st.playlists.map((p) => `<option value="${esc(p.id)}" ${p.id === m.playlistId ? "selected" : ""}>${esc(p.name)} (${p.itemIds.length})</option>`).join("")}</select>
+      <small style="color:var(--ink-3)">Les fonds de la playlist défilent automatiquement selon l'intervalle choisi. Ils restent en pause pendant que tu joues.</small>
+      <div><button class="btn" data-pl>${icon("list")}<span>Gérer les playlists</span></button></div></div>`);
+    $("select", right).onchange = async (e) => {
+      const v = e.target.value;
+      if (v) await call("applyPlaylist", { playlistId: v, monitor: m.id });
+      else if (it) await call("apply", { itemId: it.id, monitor: m.id });
+      toast(v ? "Playlist lancée" : "Playlist retirée", "ok", "list");
+    };
+    $("[data-pl]", right).onclick = () => go("playlists");
+    cols.append(left, right);
+    el.appendChild(cols);
+  };
+
+  // ======================================================================
+  // WIDGETS (studio editor running inside a renderer frame)
+  // ======================================================================
+  const studio = { frame: null, monitor: null, itemId: null };
+  const frameFeeds = new Map(); // window -> { feeds, audio }
+  const layoutOf = (it) => (it && Array.isArray(it.widgets) ? it.widgets : Array.isArray(st.settings.defaultWidgets) ? st.settings.defaultWidgets : []);
+  function liveFrames() { return [studio.frame, dw.frame].filter((f) => f && f.isConnected && f.contentWindow); }
+  function postFrames(msg, only) { for (const f of liveFrames()) if (!only || f === only) try { f.contentWindow.postMessage({ hikariHost: msg }, "*"); } catch { } }
+  function pushFeeds() {
+    const live = new Set(liveFrames().map((f) => f.contentWindow));
+    const feeds = new Set(); let audio = false;
+    for (const [w, n] of frameFeeds) { if (!live.has(w)) { frameFeeds.delete(w); continue; } n.feeds.forEach((x) => feeds.add(x)); audio = audio || n.audio; }
+    const key = [...feeds].sort().join() + audio;
+    if (key === pushFeeds.last) return;
+    pushFeeds.last = key;
+    call("wFeeds", { feeds: [...feeds], audio }).catch(() => { });
+  }
+  window.addEventListener("message", async (e) => {
+    const m = e.data && e.data.hikariRenderer;
+    if (!m || !e.source) return;
+    const src = e.source;
+    if (m.t === "needs") { frameFeeds.set(src, { feeds: m.feeds || [], audio: !!m.audio }); pushFeeds(); }
+    else if (m.t === "host") {
+      if (m.cmd === "wSave") { const it = libById(m.args.itemId); if (it) it.widgets = m.args.widgets; }
+      let reply;
+      try { reply = { t: "reply", rid: m.rid, ok: true, data: await call(m.cmd, m.args || {}) }; }
+      catch (err) { reply = { t: "reply", rid: m.rid, ok: false, error: err.message }; }
+      try { src.postMessage({ hikariHost: reply }, "*"); } catch { }
+      if (m.cmd === "wSetDefault") { st.settings.defaultWidgets = m.args.widgets || null; }
+    }
+  });
+  on("data", (d) => postFrames({ t: "data", name: d.name, data: d.data }));
+  on("audio", (a) => postFrames(a));
+  on("widgets", (d) => {
+    const it = libById(d.itemId); if (it) it.widgets = d.widgets;
+    if (studio.frame && studio.itemId === d.itemId) postFrames({ t: "widgets", itemId: d.itemId, widgets: d.widgets }, studio.frame);
+  });
+  on("presets", (list) => { st.presets = list; postFrames({ t: "presets", presets: list }); });
+
+  PAGES.widgets = (el) => {
+    if (!studio.monitor || !st.monitors.some((m) => m.id === studio.monitor)) studio.monitor = (st.monitors.find((m) => m.id === st.target) || st.monitors.find((m) => m.primary) || st.monitors[0] || {}).id;
+    const mon = st.monitors.find((m) => m.id === studio.monitor) || { w: 1920, h: 1080 };
+    if (!studio.itemId || !libById(studio.itemId)) studio.itemId = mon.itemId || (st.library[0] || {}).id;
+    const it = libById(studio.itemId);
+    const head = h(`<div class="hero wd-hero"><div><h1>Widgets</h1><p>Horloges, musique, paroles, PC, météo… Chaque fond a sa propre mise en page, et tes presets se posent sur n'importe quel fond.</p></div><div class="wd-tools"></div></div>`);
+    const tools = $(".wd-tools", head);
+    tools.appendChild(seg(st.monitors.map((m) => ({ v: m.id, label: m.name + (m.h > m.w ? " ↕" : ""), icon: "monitor" })), studio.monitor, (v) => {
+      studio.monitor = v; const m = st.monitors.find((x) => x.id === v); if (m && m.itemId) studio.itemId = m.itemId; render();
+    }));
+    const pick = h(`<select class="input wd-pick" title="Fond dont tu modifies les widgets">${st.library.map((x) => `<option value="${esc(x.id)}" ${x.id === studio.itemId ? "selected" : ""}>${esc(x.title)}${st.monitors.some((m) => m.itemId === x.id) ? " ●" : ""}</option>`).join("")}</select>`);
+    pick.onchange = () => { studio.itemId = pick.value; render(); };
+    const desk = h(`<button class="btn primary">${icon("monitor")}<span>Éditer sur le bureau</span></button>`);
+    desk.onclick = async () => {
+      try { await call("wEditDesktop", { monitor: studio.monitor, itemId: studio.itemId }); toast("Le bureau passe en mode édition : clique « Terminé » quand tu as fini", "ok", "sparkles"); }
+      catch (err) { toast(err.message, "err", "x"); }
+    };
+    tools.append(pick, desk);
+    el.appendChild(head);
+    if (!it) { el.appendChild(h(`<div class="empty glass"><div><div class="big">${icon("sparkles")}</div><h3>Aucun fond</h3><p>Ajoute d'abord un fond d'écran pour y poser des widgets.</p></div></div>`)); return; }
+    const box = h(`<div class="wd-studio glass"><iframe src="../renderer/renderer.html?studio=1" title="Éditeur de widgets" allow="autoplay"></iframe></div>`);
+    box.style.setProperty("--ratio", `${mon.w} / ${mon.h}`);
+    el.appendChild(box);
+    const f = $("iframe", box);
+    studio.frame = f;
+    f.addEventListener("load", () => {
+      postFrames({ t: "load", item: { type: it.type, url: it.mediaUrl, shaderId: it.shaderId, id: it.id, title: it.title }, settings: it.settings || {}, widgets: layoutOf(it), fps: 60, renderScale: 0.6 }, f);
+      postFrames({ t: "edit", on: true, mode: "studio", itemId: it.id, title: it.title, own: Array.isArray(it.widgets), widgets: layoutOf(it), screen: { w: mon.w, h: mon.h }, presets: st.presets || [] }, f);
+    });
+  };
+
+  // ======================================================================
+  // PLAYLISTS
+  // ======================================================================
+  PAGES.playlists = (el) => {
+    const hero = h(`<div class="hero"><div><h1>Playlists</h1><p>Fais défiler tes fonds automatiquement. Une playlist par écran, avec ou sans ordre aléatoire.</p></div></div>`);
+    const nb = h(`<button class="btn primary">${icon("plus")}<span>Nouvelle playlist</span></button>`);
+    nb.onclick = () => editPlaylist(null);
+    hero.appendChild(nb);
+    el.appendChild(hero);
+    if (!st.playlists.length) {
+      const e = h(`<div class="empty glass"><div><div class="big">${icon("list")}</div><h3>Aucune playlist</h3><p>Crée une playlist « Nuit », « Chill » ou « Gaming » et laisse Hikari changer de fond toutes les X minutes.</p></div></div>`);
+      const b = h(`<button class="btn primary">${icon("plus")}<span>Créer ma première playlist</span></button>`); b.onclick = () => editPlaylist(null);
+      $(".empty > div", e).appendChild(b);
+      el.appendChild(e);
+      return;
+    }
+    const grid = h(`<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))"></div>`);
+    st.playlists.forEach((p, i) => {
+      const thumbs = p.itemIds.map(libById).filter(Boolean).slice(0, 3);
+      const c = h(`<div class="pl-card glass" style="--i:${i}">
+        <div class="pl-stack">${[0, 1, 2].map((k) => `<div style="left:${k * 15}%;z-index:${3 - k};${itemThumbStyle(thumbs[k])};background-size:cover;background-position:center;opacity:${thumbs[k] ? 1 : 0.25}"></div>`).join("")}</div>
+        <div><h3>${esc(p.name)}</h3><div class="meta">${p.itemIds.length} fond${p.itemIds.length > 1 ? "s" : ""} · toutes les ${p.intervalMinutes} min${p.shuffle ? " · aléatoire" : ""}</div></div>
+        <div style="display:flex;gap:8px"><button class="btn primary sm" data-a="run">${icon("play", "fill")}<span>Lancer sur ${esc(targetLabel())}</span></button><div style="flex:1"></div><button class="btn sm icon" data-a="edit" title="Modifier">${icon("sliders")}</button><button class="btn sm icon danger" data-a="del" title="Supprimer">${icon("trash")}</button></div></div>`);
+      c.onclick = async (e) => {
+        const a = e.target.closest("[data-a]")?.dataset.a;
+        if (a === "run") { if (!p.itemIds.length) return toast("Cette playlist est vide", "err"); await call("applyPlaylist", { playlistId: p.id, monitor: st.target }); burstFrom(e.target.closest("button")); toast(`Playlist lancée sur ${targetLabel()}`, "ok", "list"); }
+        if (a === "edit") editPlaylist(p);
+        if (a === "del") { await call("deletePlaylist", { id: p.id }); st.playlists = st.playlists.filter((x) => x.id !== p.id); render(); toast("Playlist supprimée", "ok", "trash"); }
+      };
+      grid.appendChild(c);
+    });
+    el.appendChild(grid);
+  };
+
+  function editPlaylist(p) {
+    const cur = p ? JSON.parse(JSON.stringify(p)) : { id: Math.random().toString(36).slice(2, 12), name: "Ma playlist", itemIds: [], intervalMinutes: 15, shuffle: false };
+    const m = modal(`<h2>${p ? "Modifier la playlist" : "Nouvelle playlist"}</h2>
+      <div style="display:grid;grid-template-columns:1fr 180px auto;gap:12px;align-items:end">
+        <div class="field"><label>Nom</label><input class="input" name="n" value="${esc(cur.name)}"></div>
+        <div class="field"><label>Changer toutes les</label><select class="input" name="i">${[1, 2, 5, 10, 15, 30, 60, 120, 240].map((v) => `<option value="${v}" ${v === cur.intervalMinutes ? "selected" : ""}>${v < 60 ? v + " min" : v / 60 + " h"}</option>`).join("")}</select></div>
+        <div class="field"><label>Aléatoire</label><div data-sh></div></div>
+      </div>
+      <div class="section-title">Fonds (<span data-c>${cur.itemIds.length}</span> sélectionnés)</div>
+      <div class="scroll"><div class="pick-grid"></div></div>
+      <div class="foot"><button class="btn ghost" data-close>Annuler</button><button class="btn primary" data-ok>${icon("check")}<span>Enregistrer</span></button></div>`, true);
+    $("[data-sh]", m).appendChild(toggle(cur.shuffle, (v) => (cur.shuffle = v)));
+    const g = $(".pick-grid", m);
+    for (const it of st.library) {
+      const k = h(`<div class="pick ${cur.itemIds.includes(it.id) ? "on" : ""}"><div class="ck">${icon("check")}</div><span>${esc(it.title)}</span></div>`);
+      k.setAttribute("style", itemThumbStyle(it) + ";background-size:cover;background-position:center");
+      k.onclick = () => {
+        const i = cur.itemIds.indexOf(it.id);
+        i >= 0 ? cur.itemIds.splice(i, 1) : cur.itemIds.push(it.id);
+        k.classList.toggle("on", i < 0);
+        $("[data-c]", m).textContent = cur.itemIds.length;
+      };
+      g.appendChild(k);
+    }
+    $("[data-ok]", m).onclick = async () => {
+      cur.name = $('[name="n"]', m).value.trim() || "Playlist";
+      cur.intervalMinutes = +$('[name="i"]', m).value;
+      const saved = await call("savePlaylist", { playlist: cur });
+      const idx = st.playlists.findIndex((x) => x.id === cur.id);
+      if (idx >= 0) st.playlists[idx] = saved || cur; else st.playlists.push(saved || cur);
+      m.close();
+      toast("Playlist enregistrée", "ok", "list");
+      if (st.page === "playlists") render();
+    };
+  }
+
+  // ======================================================================
+  // SETTINGS
+  // ======================================================================
+  const saveSettings = debounce(async () => {
+    try { const s = await call("saveSettings", { settings: st.settings }); if (s) Object.assign(st.settings, s); }
+    catch (e) { toast("Réglages non enregistrés : " + e.message, "err"); }
+  }, 300);
+
+  PAGES.settings = (el) => {
+    const S = st.settings;
+    el.appendChild(h(`<div class="hero"><div><h1>Réglages</h1><p>Hikari est pensé pour ne rien coûter quand tu joues : le rendu s'arrête complètement dès qu'un jeu passe en plein écran.</p></div></div>`));
+    const wrap = h(`<div class="settings"></div>`);
+    let n = 0;
+    const card = (ic, t) => { const c = h(`<div class="set-card glass" style="--i:${n++}"><h3>${icon(ic)}${esc(t)}</h3></div>`); wrap.appendChild(c); return c; };
+    const line = (title, sub, ctrl) => { const r = h(`<div class="row-line"><div class="lbl"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</div></div>`); r.appendChild(ctrl); return r; };
+
+    const perf = card("bolt", "Performances");
+    const fpsW = h(`<div class="glass pill" style="padding:4px;display:inline-flex;align-self:flex-start"></div>`);
+    fpsW.appendChild(seg([{ v: 30, label: "30 FPS" }, { v: 60, label: "60" }, { v: 120, label: "120" }, { v: 144, label: "144" }, { v: 0, label: "Illimité" }].map((o) => ({ ...o, v: String(o.v) })), String(S.fpsLimit), (v) => { S.fpsLimit = +v; saveSettings(); }));
+    perf.append(h(`<div class="section-title" style="margin:0">Images par seconde maximum</div>`), fpsW,
+      range("Résolution des shaders", S.renderScale, 0.4, 1, 0.05, (v) => Math.round(v * 100) + " %", (v) => { S.renderScale = v; saveSettings(); }),
+      h(`<small style="color:var(--ink-3)">Les vidéos utilisent le décodage matériel de ta carte graphique. Les shaders et effets respectent la limite de FPS. Une animation fixe (vidéo sans effet) ne consomme presque rien.</small>`));
+
+    const game = card("gamepad", "Mode jeu");
+    game.append(
+      line("Pause automatique en plein écran", "Rendu stoppé et gelé (0 % GPU) quand un jeu ou une vidéo est en plein écran", toggle(S.gameMode, (v) => { S.gameMode = v; saveSettings(); })),
+      line("Mettre tous les écrans en pause", "Sinon, seul l'écran du jeu est mis en pause", toggle(S.pauseAllMonitors, (v) => { S.pauseAllMonitors = v; saveSettings(); })));
+
+    const sys = card("settings", "Système");
+    sys.append(
+      line("Lancer avec Windows", "Hikari démarre discrètement près de l'horloge", toggle(S.startWithWindows, (v) => { S.startWithWindows = v; saveSettings(); })),
+      line("Animations réduites", "Interface plus sobre, moins d'effets", toggle(S.reducedMotion, (v) => { S.reducedMotion = v; document.body.classList.toggle("reduced", v); applyUiBg(); saveSettings(); })),
+      line("Fond de l'interface", "Graphe : des nœuds reliés qui suivent ta souris (clique dans le vide pour les disperser). Aurore : des nappes de couleur.", seg([{ v: "graph", label: "Graphe", icon: "globe" }, { v: "aurora", label: "Aurore", icon: "sparkles" }], S.uiBackground || "graph", (v) => { S.uiBackground = v; applyUiBg(); saveSettings(); })));
+
+    const keys = card("key", "Bibliothèques en ligne");
+    const keyField = (label, field, url, hint) => {
+      const f = h(`<div class="field"><label>${esc(label)}</label><div style="display:flex;gap:8px"><input class="input" style="flex:1" type="password" placeholder="${esc(hint)}" value="${esc(S[field] || "")}"><button class="btn icon" title="Obtenir une clé">${icon("external")}</button></div></div>`);
+      const i = $("input", f);
+      i.addEventListener("focus", () => (i.type = "text"));
+      i.addEventListener("blur", () => (i.type = "password"));
+      i.addEventListener("input", () => { S[field] = i.value.trim(); saveSettings(); });
+      $("button", f).onclick = () => call("openUrl", { url });
+      return f;
+    };
+    keys.append(
+      keyField("Clé Pexels (vidéos)", "pexelsKey", "https://www.pexels.com/api/new/", "Gratuite, à créer sur pexels.com"),
+      keyField("Clé Pixabay (vidéos)", "pixabayKey", "https://pixabay.com/api/docs/", "Gratuite, à créer sur pixabay.com"),
+      keyField("Clé Wallhaven (facultative)", "wallhavenKey", "https://wallhaven.cc/settings/account", "Pas nécessaire pour l'anime tout public"));
+
+    const store = card("hdd", "Stockage");
+    const used = st.cacheBytes || 0, lim = (S.cacheLimitMB || 4096) * 1024 * 1024;
+    const meter = h(`<div><div class="row-line" style="margin-bottom:8px"><span>${fmtBytes(used)} utilisés</span><small style="color:var(--ink-3)">limite ${fmtBytes(lim)}</small></div><div class="meter"><i style="width:0"></i></div></div>`);
+    requestAnimationFrame(() => requestAnimationFrame(() => ($("i", meter).style.width = Math.min(100, (used / lim) * 100) + "%")));
+    const ob = h(`<button class="btn">${icon("folder")}<span>Ouvrir le dossier</span></button>`);
+    ob.onclick = () => call("openFolder");
+    store.append(meter,
+      range("Taille max des téléchargements", (S.cacheLimitMB || 4096) / 1024, 1, 50, 1, (v) => v + " Go", (v) => { S.cacheLimitMB = v * 1024; saveSettings(); }),
+      h(`<small style="color:var(--ink-3)">Au-delà, les fonds téléchargés les plus anciens sont effacés. Tes favoris et tes imports ne le sont jamais.</small>`),
+      h(`<div></div>`));
+    store.lastChild.appendChild(ob);
+
+    const cat = card("globe", "Catalogues partagés");
+    const list = h(`<div class="url-list"></div>`);
+    const drawList = () => {
+      list.innerHTML = "";
+      (S.catalogUrls || []).forEach((u, i) => {
+        const r = h(`<div class="u">${icon("link")}<span>${esc(u)}</span><button class="btn sm icon ghost">${icon("x")}</button></div>`);
+        $("button", r).onclick = () => { S.catalogUrls.splice(i, 1); drawList(); saveSettings(); };
+        list.appendChild(r);
+      });
+      if (!(S.catalogUrls || []).length) list.appendChild(h(`<small style="color:var(--ink-3)">Ajoute l'URL d'un fichier JSON (sur GitHub, par exemple) pour partager une collection avec tes amis.</small>`));
+    };
+    drawList();
+    const addRow = h(`<div style="display:flex;gap:8px"><input class="input" style="flex:1" placeholder="https://raw.githubusercontent.com/…/catalogue.json"><button class="btn">${icon("plus")}</button></div>`);
+    $("button", addRow).onclick = () => { const v = $("input", addRow).value.trim(); if (!/^https?:\/\//.test(v)) return; (S.catalogUrls ||= []).push(v); $("input", addRow).value = ""; drawList(); saveSettings(); };
+    cat.append(list, addRow);
+
+    const about = card("sparkles", "À propos");
+    about.append(h(`<div style="display:flex;gap:14px;align-items:center"><img src="../icon.png" width="54" height="54" style="border-radius:16px;box-shadow:0 10px 30px -10px rgba(139,92,246,.9)" alt=""><div><b style="font-size:16px">Hikari ${esc(st.version || "")}</b><br><small style="color:var(--ink-3)">Moteur de fonds d'écran animés. Vidéos, images animées, pages web, shaders GPU et réaction à la musique.</small></div></div>`));
+
+    el.appendChild(wrap);
+  };
+
+  // ======================================================================
+  // host events
+  // ======================================================================
+  on("state", (s) => {
+    st.monitors = s.monitors; st.paused = s.paused;
+    renderNow();
+    if (st.page === "screens" && !$(".modal-wrap")) render();
+    if (st.page === "library") {
+      $$(".card[data-id]").forEach((c) => {
+        const live = liveOn(c.dataset.id);
+        const b = $(".badges", c);
+        $(".badge.live", b)?.remove();
+        if (live.length) b.appendChild(h(`<span class="badge live">${esc(live.map((m) => m.name.replace("Écran ", "É")).join(" · "))}</span>`));
+      });
+    }
+  });
+  on("library", (lib) => {
+    const before = st.library.map((i) => i.id).join();
+    st.library = lib;
+    updateNavCount();
+    if (st.page === "library" && before !== lib.map((i) => i.id).join()) renderLibGrid();
+    renderNow();
+  });
+
+  // animated window background: node graph (default) or aurora blobs
+  const graph = window.HikariGraph ? new HikariGraph($("#graph")) : null;
+  function applyUiBg() {
+    const mode = st.settings.uiBackground || "graph";
+    document.body.classList.toggle("bg-graph", mode === "graph");
+    if (!graph) return;
+    graph.reduced = !!st.settings.reducedMotion;
+    if (mode === "graph") { graph.start(); graph.wake(); } else graph.disable();
+  }
+
+  // ======================================================================
+  // boot
+  // ======================================================================
+  (async () => {
+    try {
+      const s = await call("getState");
+      Object.assign(st, { presets: s.presets || [], settings: s.settings, monitors: s.monitors, library: s.library, playlists: s.playlists, paused: s.paused, cacheBytes: s.cacheBytes, version: s.version });
+    } catch (e) { console.error(e); }
+    document.body.classList.toggle("reduced", !!st.settings.reducedMotion);
+    applyUiBg();
+    renderNav();
+    renderTargetPicker();
+    renderNow();
+    go(st.library.some((i) => i.source !== "builtin") ? "library" : "discover");
+    requestAnimationFrame(() => document.body.classList.remove("booting"));
+    setTimeout(markNav, 50);
+  })();
+})();

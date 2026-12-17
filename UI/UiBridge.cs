@@ -1,0 +1,341 @@
+﻿using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using Hikari.Core;
+using Microsoft.Web.WebView2.Core;
+
+namespace Hikari.UI;
+
+/// <summary>JSON-RPC between the library page and the engine. Page → {id, cmd, args}; host → {t:"reply"|"event", ...}.</summary>
+internal sealed class UiBridge : IDisposable
+{
+    private readonly CoreWebView2 _core;
+    private readonly WallpaperManager _mgr;
+    private readonly Sources _sources;
+    private readonly MainWindow _window;
+    private static readonly ConcurrentDictionary<string, CancellationTokenSource> Downloads = new();
+    private CancellationTokenSource? _searchCts;
+
+    public UiBridge(CoreWebView2 core, WallpaperManager mgr, MainWindow window)
+    {
+        _core = core;
+        _mgr = mgr;
+        _window = window;
+        _sources = new Sources(() => _mgr.Settings);
+        _core.WebMessageReceived += OnMessage;
+        _mgr.StateChanged += OnStateChanged;
+        _mgr.Library.Changed += OnLibraryChanged;
+        _mgr.DataForUi += OnData;
+        _mgr.AudioForUi += OnAudio;
+        _mgr.Widgets.LayoutChanged += OnLayout;
+        _mgr.Widgets.PresetsChanged += OnPresets;
+    }
+
+    private void OnData(string name, JsonNode data) => Emit("data", new { name, data });
+    private void OnAudio(string raw)
+    {
+        try { _core.PostWebMessageAsJson("{\"t\":\"event\",\"name\":\"audio\",\"data\":" + raw + "}"); } catch { }
+    }
+    private void OnLayout(string itemId, JsonArray widgets, object? origin)
+    {
+        if (origin != null) Emit("widgets", new { itemId, widgets });
+    }
+    private void OnPresets() => Emit("presets", _mgr.Widgets.PresetsJson());
+
+    private sealed class Owner : System.Windows.Forms.IWin32Window { public IntPtr Handle { get; init; } }
+
+    public void Dispose()
+    {
+        _mgr.StateChanged -= OnStateChanged;
+        _mgr.Library.Changed -= OnLibraryChanged;
+        _mgr.DataForUi -= OnData;
+        _mgr.AudioForUi -= OnAudio;
+        _mgr.Widgets.LayoutChanged -= OnLayout;
+        _mgr.Widgets.PresetsChanged -= OnPresets;
+        _mgr.SetUiFeeds(Array.Empty<string>(), false);
+        _searchCts?.Cancel();
+    }
+
+    private void OnStateChanged() => Emit("state", new { monitors = _mgr.MonitorsState().ToList(), paused = _mgr.ManualPause });
+    private void OnLibraryChanged() => _window.Dispatcher.InvokeAsync(() => Emit("library", LibraryJson()));
+
+    private void Emit(string name, object data)
+    {
+        try { _core.PostWebMessageAsJson(Json.Serialize(new { t = "event", name, data })); } catch { }
+    }
+
+    private async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        string? id = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            var root = doc.RootElement;
+            id = root.TryGetProperty("id", out var idEl) ? idEl.ToString() : null;
+            var cmd = root.GetProperty("cmd").GetString()!;
+            var args = root.TryGetProperty("args", out var a) ? a.Clone() : default;
+            var files = e.AdditionalObjects?.OfType<CoreWebView2File>().Select(f => f.Path).ToList();
+            var result = await Handle(cmd, args, files);
+            if (id != null) Reply(id, true, result, null);
+        }
+        catch (Exception ex)
+        {
+            Paths.Log("UI cmd: " + ex);
+            if (id != null) Reply(id, false, null, ex.Message);
+        }
+    }
+
+    private void Reply(string id, bool ok, object? data, string? error)
+    {
+        try { _core.PostWebMessageAsJson(Json.Serialize(new { t = "reply", id, ok, data, error })); } catch { }
+    }
+
+    private static string Str(JsonElement a, string name, string def = "") =>
+        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : def;
+    private static int Int(JsonElement a, string name, int def = 0) =>
+        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : def;
+    private static bool Bool(JsonElement a, string name) =>
+        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+
+    private async Task<object?> Handle(string cmd, JsonElement a, List<string>? files)
+    {
+        var lib = _mgr.Library;
+        switch (cmd)
+        {
+            case "getState":
+                return new
+                {
+                    settings = _mgr.Settings,
+                    monitors = _mgr.MonitorsState().ToList(),
+                    library = LibraryJson(),
+                    playlists = lib.Playlists,
+                    presets = _mgr.Widgets.PresetsJson(),
+                    paused = _mgr.ManualPause,
+                    cacheBytes = lib.CacheBytes,
+                    version = typeof(UiBridge).Assembly.GetName().Version?.ToString(3),
+                };
+
+            case "search":
+            {
+                _searchCts?.Cancel();
+                _searchCts = new CancellationTokenSource();
+                var source = Str(a, "source");
+                var res = await _sources.SearchAsync(source, Str(a, "query"), Math.Max(1, Int(a, "page", 1)), Str(a, "orientation", "landscape"), Str(a, "sort", "top"), _searchCts.Token);
+                return new
+                {
+                    items = res.Items.Select(r => new
+                    {
+                        r.Source, r.RemoteId, r.Title, r.Type, r.Thumb, r.Preview, r.Url, r.Width, r.Height, r.Author, r.Page,
+                        libraryId = lib.FindRemote(r.Source, r.RemoteId)?.Id,
+                    }).ToList(),
+                    res.HasMore, res.Error,
+                };
+            }
+
+            case "download":
+            {
+                var r = a.GetProperty("item").Deserialize<RemoteItem>(Json.Options)!;
+                var key = r.Source + ":" + r.RemoteId;
+                var cts = new CancellationTokenSource();
+                if (!Downloads.TryAdd(key, cts)) throw new InvalidOperationException("Déjà en cours de téléchargement");
+                try
+                {
+                    var item = await lib.DownloadAsync(r, r.Url, _mgr.Settings.CacheLimitMB,
+                        p => _window.Dispatcher.InvokeAsync(() => Emit("download", new { key, progress = p })), cts.Token);
+                    var monitor = Str(a, "apply");
+                    if (monitor != "") _mgr.Apply(item.Id, monitor);
+                    return ItemJson(item);
+                }
+                finally { Downloads.TryRemove(key, out _); }
+            }
+
+            case "ytTools":
+                return YouTube.ToolsState();
+
+            case "ytInstallTools":
+                await YouTube.InstallToolsAsync(CancellationToken.None);
+                return YouTube.ToolsState();
+
+            case "ytInfo":
+            {
+                var url = Str(a, "url").Trim();
+                if (!YouTube.IsYouTubeUrl(url)) throw new InvalidOperationException("Ce n'est pas un lien YouTube.");
+                try
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                    return await YouTube.GetInfoAsync(url, cts.Token);
+                }
+                catch (YouTube.ToolsMissingException) { return new { needTools = true, tools = YouTube.ToolsState() }; }
+            }
+
+            case "ytDownload":
+            {
+                var url = Str(a, "url").Trim();
+                var info = a.GetProperty("info").Deserialize<YouTube.Info>(Json.Options)!;
+                double start = a.GetProperty("start").GetDouble(), end = a.GetProperty("end").GetDouble();
+                if (end - start < 1) throw new InvalidOperationException("Choisis un passage d'au moins une seconde.");
+                var key = "youtube:" + info.Id;
+                var cts = new CancellationTokenSource();
+                if (!Downloads.TryAdd(key, cts)) throw new InvalidOperationException("Un téléchargement de cette vidéo est déjà en cours");
+                try
+                {
+                    var item = await lib.DownloadYouTubeAsync(url, info, start, end, Int(a, "height", 1080), Bool(a, "audio"), _mgr.Settings.CacheLimitMB,
+                        p => _window.Dispatcher.InvokeAsync(() => Emit("download", new { key, progress = p })), cts.Token);
+                    var monitor = Str(a, "apply");
+                    if (monitor != "") _mgr.Apply(item.Id, monitor);
+                    return ItemJson(item);
+                }
+                catch (YouTube.ToolsMissingException) { throw new InvalidOperationException("yt-dlp ou ffmpeg est introuvable."); }
+                finally { Downloads.TryRemove(key, out _); }
+            }
+
+            case "cancelDownload":
+                if (Downloads.TryGetValue(Str(a, "key"), out var c)) c.Cancel();
+                return null;
+
+            case "apply":
+                _mgr.Apply(Str(a, "itemId"), Str(a, "monitor", "all"));
+                return null;
+
+            case "applyPlaylist":
+                _mgr.ApplyPlaylist(Str(a, "playlistId"), Str(a, "monitor", "all"));
+                return null;
+
+            case "next":
+                _mgr.Next(Str(a, "monitor") is { Length: > 0 } m ? m : null);
+                return null;
+
+            case "setPaused":
+                _mgr.SetManualPause(Bool(a, "paused"));
+                return null;
+
+            case "updateItem":
+            {
+                var itemId = Str(a, "itemId");
+                var item = lib.Get(itemId) ?? throw new InvalidOperationException("Introuvable");
+                if (Str(a, "title") is { Length: > 0 } title) item.Title = title;
+                if (a.TryGetProperty("settings", out var s))
+                    _mgr.UpdateItemSettings(itemId, JsonNode.Parse(s.GetRawText())!.AsObject());
+                else lib.Save();
+                return ItemJson(item);
+            }
+
+            case "favorite":
+            {
+                var item = lib.Get(Str(a, "itemId")) ?? throw new InvalidOperationException("Introuvable");
+                item.Favorite = Bool(a, "value");
+                lib.Save();
+                return null;
+            }
+
+            case "remove":
+            {
+                var itemId = Str(a, "itemId");
+                if (lib.Remove(itemId)) _mgr.OnItemRemoved(itemId);
+                return null;
+            }
+
+            case "import":
+            {
+                var paths = files is { Count: > 0 } ? files : (Bool(a, "folder") ? _window.PickFolder() : _window.PickFiles());
+                if (paths == null || paths.Count == 0) return new List<object>();
+                var added = await Task.Run(() => lib.Import(paths));
+                return added.Select(ItemJson).ToList();
+            }
+
+            case "savePlaylist":
+            {
+                var p = a.GetProperty("playlist").Deserialize<Playlist>(Json.Options)!;
+                var idx = lib.Playlists.FindIndex(x => x.Id == p.Id);
+                if (idx >= 0) lib.Playlists[idx] = p; else lib.Playlists.Add(p);
+                lib.Save();
+                return p;
+            }
+
+            case "deletePlaylist":
+            {
+                var pid = Str(a, "id");
+                lib.Playlists.RemoveAll(x => x.Id == pid);
+                foreach (var asg in _mgr.Settings.Monitors.Values)
+                    if (asg.PlaylistId == pid) asg.PlaylistId = null;
+                lib.Save();
+                _mgr.SaveSettings();
+                return null;
+            }
+
+            case "saveSettings":
+            {
+                var s = a.GetProperty("settings").Deserialize<AppSettings>(Json.Options)!;
+                _mgr.UpdateSettings(s);
+                return _mgr.Settings;
+            }
+
+            case "addCatalog":
+                Sources.AddCatalogEntry(new CatalogEntry
+                {
+                    Title = Str(a, "title", "Sans titre"), Url = Str(a, "url"),
+                    Thumb = Str(a, "thumb") is { Length: > 0 } t ? t : null,
+                    Type = Str(a, "type", "video"),
+                    Tags = Str(a, "tags").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+                });
+                return null;
+
+            case "removeCatalog":
+                Sources.RemoveCatalogEntry(Str(a, "url"));
+                return null;
+
+            case "openUrl":
+            {
+                var url = Str(a, "url");
+                if (url.StartsWith("https://") || url.StartsWith("http://")) WebSetup.OpenExternal(url);
+                return null;
+            }
+
+            case "openFolder":
+                WebSetup.OpenExternal(Paths.Media);
+                return null;
+
+            case "win":
+                _window.WindowAction(Str(a, "action"));
+                return null;
+
+            case "wFeeds":
+            {
+                var feeds = a.TryGetProperty("feeds", out var fl) && fl.ValueKind == JsonValueKind.Array
+                    ? fl.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList() : new List<string>();
+                _mgr.SetUiFeeds(feeds, Bool(a, "audio"));
+                return null;
+            }
+
+            case "wEditDesktop":
+                _mgr.EndDesktopEdit();
+                await _mgr.BeginDesktopEditAsync(Str(a, "monitor") is { Length: > 0 } mon ? mon : null, Str(a, "itemId") is { Length: > 0 } iid ? iid : null);
+                return null;
+
+            case "wEditEnd":
+                _mgr.EndDesktopEdit();
+                return null;
+
+            default:
+                if (cmd.Length > 1 && cmd[0] == (char)119 && char.IsUpper(cmd[1]))
+                    return await _mgr.Widgets.HandleAsync(cmd, a, null,
+                        new Owner { Handle = new System.Windows.Interop.WindowInteropHelper(_window).Handle }, null);
+                throw new InvalidOperationException("Commande inconnue : " + cmd);
+        }
+    }
+
+    private List<JsonNode> LibraryJson() => _mgr.Library.All.OrderByDescending(i => i.Added).Select(ItemJson).ToList();
+
+    private static JsonNode ItemJson(WallpaperItem i)
+    {
+        var node = JsonSerializer.SerializeToNode(i, Json.Options)!.AsObject();
+        node["thumbUrl"] = i.Thumb == null ? null : i.Thumb.StartsWith("http") ? i.Thumb : Paths.MediaUrl(i.Thumb);
+        node["mediaUrl"] = i.LocalPath == null ? null : Paths.MediaUrl(i.LocalPath);
+        return node;
+    }
+}
