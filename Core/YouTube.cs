@@ -226,6 +226,7 @@ public static class YouTube
         p.OutputDataReceived += (_, e) => { if (e.Data == null) return; outSb.AppendLine(e.Data); onLine?.Invoke(e.Data); };
         p.ErrorDataReceived += (_, e) => { if (e.Data == null) return; errSb.AppendLine(e.Data); onLine?.Invoke(e.Data); };
         p.Start();
+        ChildProcesses.Add(p);
         if (lowPriority) try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
         p.BeginOutputReadLine(); p.BeginErrorReadLine();
         using (ct.Register(() => { try { p.Kill(true); } catch { } }))
@@ -234,4 +235,65 @@ public static class YouTube
         p.WaitForExit();
         return (p.ExitCode, outSb.ToString(), errSb.ToString());
     }
+}
+
+/// <summary>
+/// Every tool Hikari starts (ffmpeg, yt-dlp, winget) is tied to Hikari: if Hikari closes in any way, even killed or
+/// crashed, Windows ends them too, so no work keeps running alone in the background.
+/// </summary>
+internal static class ChildProcesses
+{
+    private static readonly IntPtr Job = Create();
+
+    public static void Add(Process p)
+    {
+        if (Job == IntPtr.Zero) return;
+        try { AssignProcessToJobObject(Job, p.Handle); } catch { }
+    }
+
+    private static IntPtr Create()
+    {
+        try
+        {
+            var job = CreateJobObject(IntPtr.Zero, null);
+            if (job == IntPtr.Zero) return IntPtr.Zero;
+            var info = new ExtendedLimits { Basic = new BasicLimits { LimitFlags = 0x2000 } };   // KILL_ON_JOB_CLOSE
+            int size = System.Runtime.InteropServices.Marshal.SizeOf<ExtendedLimits>();
+            var ptr = System.Runtime.InteropServices.Marshal.AllocHGlobal(size);
+            try
+            {
+                System.Runtime.InteropServices.Marshal.StructureToPtr(info, ptr, false);
+                if (!SetInformationJobObject(job, 9, ptr, (uint)size)) return IntPtr.Zero;   // ExtendedLimitInformation
+            }
+            finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(ptr); }
+            return job;   // the handle stays open as long as Hikari runs; Windows closes it when Hikari ends
+        }
+        catch { return IntPtr.Zero; }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct BasicLimits
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass, SchedulingClass;
+    }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct IoCounters { public ulong R, W, O, RB, WB, OB; }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct ExtendedLimits
+    {
+        public BasicLimits Basic;
+        public IoCounters Io;
+        public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr CreateJobObject(IntPtr attributes, string? name);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint length);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 }

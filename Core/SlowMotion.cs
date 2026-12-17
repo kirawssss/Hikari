@@ -157,6 +157,8 @@ public sealed class SlowMotion
         var fm = Regex.Match(probe, @"(\d+(?:\.\d+)?)\s*fps");
         double srcFps = fm.Success ? double.Parse(fm.Groups[1].Value, inv) : 30;
         bool hasAudio = Regex.IsMatch(probe, @"Stream #\d+:\d+.*: Audio:");
+        var rm = Regex.Match(probe, @"Stream #\d+:\d+.*: Video:.*?\b(\d{2,5})x(\d{2,5})\b");
+        int srcW = rm.Success ? int.Parse(rm.Groups[1].Value) : 3840, srcH = rm.Success ? int.Parse(rm.Groups[2].Value) : 2160;
         if (duration <= 0) throw new InvalidOperationException("Durée de la vidéo illisible.");
 
         // the result plays at ×1 and is already slowed: as many pictures a second as the original (24 to 60)
@@ -169,8 +171,9 @@ public sealed class SlowMotion
         string vf = $"scale='min(iw,{maxW})':'min(ih,{maxH})':force_original_aspect_ratio=decrease:force_divisible_by=2," +
                     $"setpts=PTS/{job.Speed.ToString("0.####", inv)}," +
                     $"minterpolate=fps={outFps.ToString("0", inv)}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1";
-
-
+        // size of the pictures ffmpeg works on (the video, shrunk to the screen if it is bigger)
+        double shrink = Math.Min(1, Math.Min((double)Math.Max(maxW, maxH) / Math.Max(srcW, srcH), (double)Math.Min(maxW, maxH) / Math.Min(srcW, srcH)));
+        double workPixels = srcW * shrink * srcH * shrink;
 
         var outRel = $"items/{item.Id}.smooth-{Key(job.Speed)}.mp4";
         var outFile = Paths.FullMediaPath(outRel);
@@ -180,8 +183,14 @@ public sealed class SlowMotion
 
         // ffmpeg's picture work uses one processor core: the video is cut into pieces worked on side by side
         // (half the cores, 6 at most), then joined. Each piece reads a few pictures past its end so the join is seamless.
+        // Each piece needs a lot of memory (about 1.4 GB for a 2560×1440 picture): together they never take more than
+        // a quarter of the memory that is free when the work starts.
         int pieces = Math.Clamp(Environment.ProcessorCount / 2, 1, 6);
-        pieces = Math.Max(1, Math.Min(pieces, (int)Math.Floor(duration)));
+        double perPiece = Math.Max(250e6, workPixels * 400);
+        int byMemory = (int)Math.Floor(FreeMemory() * 0.25 / perPiece);
+        pieces = Math.Max(1, Math.Min(Math.Min(pieces, byMemory), (int)Math.Floor(duration)));
+        Paths.Log($"Slow motion: {srcW}x{srcH}, ×{job.Speed}, {pieces} piece(s), ~{perPiece / 1e9:0.0} GB each, {FreeMemory() / 1e9:0.0} GB free");
+        using var pieceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         double piece = duration / pieces, overlap = 3 / srcFps;
         var done = new double[pieces];
         void Report()
@@ -197,6 +206,9 @@ public sealed class SlowMotion
 
         async Task Piece(int i)
         {
+          try
+          {
+            var pct = pieceCts.Token;
             var file = Path.Combine(work, $"p{i}.mp4");
             double outLen = piece / job.Speed;
             void OnLine(string line)
@@ -213,16 +225,22 @@ public sealed class SlowMotion
                 a.Add(file);
                 return a;
             }
-            // graphics-card encoder first, CPU encoder if there is none (or no free session)
-            var (c1, _, _) = await YouTube.Run(ffmpeg, Args(new[] { "-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0" }), OnLine, ct, lowPriority: true);
+            // graphics-card encoder first; the CPU encoder only when that one could not even start (no such card,
+            // no free session). A run stopped halfway (cancelled, closed from outside) is never started again.
+            var (c1, _, err1) = await YouTube.Run(ffmpeg, Args(new[] { "-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0" }), OnLine, pct, lowPriority: true);
             if (c1 != 0 || !File.Exists(file) || new FileInfo(file).Length == 0)
             {
-                ct.ThrowIfCancellationRequested();
+                pct.ThrowIfCancellationRequested();
+                bool encoderMissing = done[i] == 0 && Regex.IsMatch(err1, "nvenc|Cannot load|No capable devices|OpenEncodeSessionEx|Unknown encoder|Error while opening encoder", RegexOptions.IgnoreCase);
+                if (!encoderMissing) throw new InvalidOperationException("Le calcul s'est arrêté avant la fin.");
                 done[i] = 0;
-                var (c2, _, err) = await YouTube.Run(ffmpeg, Args(new[] { "-c:v", "libx264", "-preset", "medium", "-crf", "18" }), OnLine, ct, lowPriority: true);
+                var (c2, _, err) = await YouTube.Run(ffmpeg, Args(new[] { "-c:v", "libx264", "-preset", "medium", "-crf", "18" }), OnLine, pct, lowPriority: true);
+                pct.ThrowIfCancellationRequested();
                 if (c2 != 0) throw new InvalidOperationException("ffmpeg n'a pas pu calculer les images : " + err.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0));
             }
             done[i] = outLen; Report();
+          }
+          catch { pieceCts.Cancel(); throw; }   // one piece failing stops the others at once
         }
 
         try
@@ -263,6 +281,22 @@ public sealed class SlowMotion
         item.SizeBytes += new FileInfo(outFile).Length - (old != null && File.Exists(Paths.FullMediaPath(old)) && old != outRel ? new FileInfo(Paths.FullMediaPath(old)).Length : 0);
         _mgr.Library.Save();
         if (old != null && old != outRel) try { File.Delete(Paths.FullMediaPath(old)); } catch { }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct MemoryStatus
+    {
+        public uint Length, Load;
+        public ulong TotalPhys, AvailPhys, TotalPage, AvailPage, TotalVirtual, AvailVirtual, AvailExtended;
+    }
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatus s);
+
+    /// <summary>Memory free right now, in bytes (2 GB if Windows will not say).</summary>
+    private static double FreeMemory()
+    {
+        var s = new MemoryStatus { Length = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryStatus>() };
+        return GlobalMemoryStatusEx(ref s) ? s.AvailPhys : 2e9;
     }
 
     /// <summary>Removes the smooth version of a video (Réglages, or when the video goes).</summary>
