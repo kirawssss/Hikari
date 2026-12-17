@@ -452,3 +452,14 @@ body.bg-graph #spot { opacity: .45; }
 
 /* window covered or minimized: freeze CSS animations (resumed where they were) */
 body.ui-frozen *, body.ui-frozen *::before, body.ui-frozen *::after { animation-play-state: paused !important; }
+
+/* ---------- first-launch tour ---------- */
+#tour { position: fixed; inset: 0; z-index: 95; animation: fadeIn .3s; }
+#tour.out { opacity: 0; transition: opacity .3s; }
+.tour-ring { position: fixed; border-radius: 16px; box-shadow: 0 0 0 2px rgba(216, 180, 254, .9), 0 0 0 9999px rgba(5, 2, 12, .62); transition: left .5s var(--ease-out), top .5s var(--ease-out), width .5s var(--ease-out), height .5s var(--ease-out); pointer-events: none; }
+.tour-bub { position: fixed; width: 320px; padding: 18px 18px 14px; border-radius: 20px; transition: left .5s var(--ease-out), top .5s var(--ease-out); }
+.tour-bub.in { animation: modalIn .45s var(--ease-out); }
+.tour-bub h3 { margin: 4px 0 6px; font-size: 17px; color: #fff; }
+.tour-bub p { margin: 0 0 14px; color: var(--ink-2); line-height: 1.5; }
+.tour-n { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tour-acts { display: flex; justify-content: flex-end; gap: 8px; }

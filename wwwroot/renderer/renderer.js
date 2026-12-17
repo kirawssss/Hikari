@@ -8,7 +8,7 @@
   if (STUDIO) document.body.classList.add("studio");
 
   const DEFAULTS = {
-    fit: "cover", posX: 50, posY: 50, speed: 1, volume: 0,
+    fit: "auto", posX: 50, posY: 50, speed: 1, volume: 0,
     brightness: 1, saturation: 1, contrast: 1, hue: 0, blur: 0, vignette: 0.25,
     effect: "none", effectDensity: 0.5, effectSpeed: 1, effectColor: "",
     parallax: 0, kenburns: false, audioReact: 0,
@@ -113,7 +113,7 @@
     viz.resize(Math.round(w * dpr), Math.round(h * dpr));
     if (layer && layer.shader) layer.shader.resize(w * dpr * renderScale, h * dpr * renderScale);
   }
-  window.addEventListener("resize", () => { size(); kick(); scheduleHits(); });
+  window.addEventListener("resize", () => { size(); if (layer && (layer.video || layer.img)) applySettings(); kick(); scheduleHits(); });
 
   // ---------- layers ----------
   function makeLayer(it) {
@@ -136,6 +136,7 @@
         setTimeout(res, 4000);
       });
       v.play().catch(() => { });
+      v.addEventListener("loadedmetadata", () => { if (layer === L) applySettings(); });
       L.dispose = () => { v.pause(); v.removeAttribute("src"); v.load(); };
     } else if (it.type === "image") {
       const img = document.createElement("img");
@@ -143,7 +144,7 @@
       img.src = it.url;
       media.appendChild(img);
       L.img = img;
-      L.ready = img.decode().catch(() => showError("Image illisible"));
+      L.ready = img.decode().then(() => { if (layer === L) applySettings(); }).catch(() => showError("Image illisible"));
     } else if (it.type === "html") {
       const f = document.createElement("iframe");
       f.src = it.url;
@@ -199,8 +200,10 @@
     m.style.filter = filters.join(" ");
     const fitEl = layer.video || layer.img;
     if (fitEl) {
-      fitEl.style.objectFit = S.fit === "contain" ? "contain" : S.fit === "fill" ? "fill" : "cover";
+      const fit = fitMode();
+      fitEl.style.objectFit = fit === "contain" || fit === "blur" ? "contain" : fit === "fill" ? "fill" : "cover";
       fitEl.style.objectPosition = `${S.posX}% ${S.posY}%`;
+      setBackdrop(fit === "blur", filters.join(" "));
     }
     if (layer.video) {
       layer.video.playbackRate = Math.max(0.1, Math.min(4, S.speed || 1));
@@ -215,6 +218,48 @@
     m.style.transform = "";
     announceNeeds();
     kick();
+  }
+
+  // "auto": a picture shaped like the screen fills it; one of the other shape (a landscape video on a portrait
+  // monitor, or the reverse) is shown whole over a blurred, enlarged copy of itself instead of being cut down.
+  function fitMode() {
+    if (S.fit !== "auto") return S.fit;
+    const el = layer.video || layer.img;
+    const mw = layer.video ? el.videoWidth : el.naturalWidth, mh = layer.video ? el.videoHeight : el.naturalHeight;
+    const sw = screenEl.clientWidth || innerWidth, sh = screenEl.clientHeight || innerHeight;
+    if (!mw || !mh || !sw || !sh) return "cover";
+    const r = (mw / mh) / (sw / sh);
+    return r > 1.4 || r < 1 / 1.4 ? "blur" : "cover";
+  }
+
+  function setBackdrop(on, filter) {
+    const L = layer;
+    if (!on) { if (L.back) { L.back.stopped = true; L.back.el.remove(); L.back = null; } return; }
+    if (!L.back) {
+      let el;
+      if (L.img) { el = document.createElement("img"); el.src = L.img.src; }
+      else {
+        // a tiny copy of the video, refreshed a few times a second: the blur hides the low resolution
+        el = document.createElement("canvas"); el.width = 96; el.height = 96;
+        const g = el.getContext("2d"), v = L.video, back = { el, stopped: false };
+        let last = 0;
+        const draw = (now) => {
+          if (back.stopped) return;
+          if (now - last > 66 && v.videoWidth) {
+            last = now;
+            const hh = Math.max(16, Math.round(96 * v.videoHeight / v.videoWidth));
+            if (el.height !== hh) el.height = hh;
+            try { g.drawImage(v, 0, 0, el.width, el.height); } catch { } }
+          v.requestVideoFrameCallback ? v.requestVideoFrameCallback(draw) : setTimeout(() => draw(performance.now()), 100);
+        };
+        L.back = back;
+        draw(0);
+      }
+      el.className = "backdrop";
+      if (!L.back) L.back = { el, stopped: false };
+      L.el.insertBefore(el, L.media);
+    }
+    L.back.el.style.filter = (filter ? filter + " " : "") + "blur(36px) brightness(.62) saturate(1.15)";
   }
 
   function announceNeeds() {

@@ -1009,7 +1009,7 @@
   // CUSTOMIZE DRAWER
   // ======================================================================
   const DEF = {
-    fit: "cover", posX: 50, posY: 50, speed: 1, volume: 0, brightness: 1, saturation: 1, contrast: 1, hue: 0, blur: 0, vignette: 0.25,
+    fit: "auto", posX: 50, posY: 50, speed: 1, volume: 0, brightness: 1, saturation: 1, contrast: 1, hue: 0, blur: 0, vignette: 0.25,
     effect: "none", effectDensity: 0.5, effectSpeed: 1, effectColor: "", parallax: 0, kenburns: false, audioReact: 0,
     visualizer: "none", vizColor: "#c084fc", vizPosition: 85, vizScale: 1, intensity: 1,
   };
@@ -1128,8 +1128,9 @@
       if (it.type === "video" || it.type === "image") {
         add(title("Cadrage"));
         const w = h(`<div class="glass pill" style="padding:4px;display:inline-flex;align-self:flex-start"></div>`);
-        w.appendChild(seg([{ v: "cover", label: "Remplir" }, { v: "contain", label: "Ajuster" }, { v: "fill", label: "Étirer" }], S.fit, set("fit")));
-        add(w,
+        w.appendChild(seg([{ v: "auto", label: "Auto" }, { v: "cover", label: "Remplir" }, { v: "blur", label: "Entier + flou" }, { v: "contain", label: "Ajuster" }, { v: "fill", label: "Étirer" }], S.fit, set("fit")));
+        const fitHint = (h(`<small class="hint" style="color:var(--ink-2);margin-top:-4px">Auto : un fond pensé pour l'autre sens d'écran (horizontal sur un écran vertical, ou l'inverse) est montré en entier sur une copie floutée de lui-même.</small>`));
+        add(w, fitHint,
           range("Position horizontale", S.posX, 0, 100, 1, (v) => v + " %", set("posX")),
           range("Position verticale", S.posY, 0, 100, 1, (v) => v + " %", set("posY")));
       }
@@ -1428,6 +1429,7 @@
     sys.append(
       line("Lancer avec Windows", "Hikari démarre discrètement près de l'horloge", toggle(S.startWithWindows, (v) => { S.startWithWindows = v; saveSettings(); })),
       line("Langue", "Langue de l'interface (redémarre la fenêtre)", seg([{ v: "auto", label: "Auto" }, { v: "fr", label: "Français" }, { v: "en", label: "English" }], (window.HikariI18n && HikariI18n.pref) || "auto", (v) => { S.language = v; if (window.HikariI18n) HikariI18n.set(v); saveSettings(); setTimeout(() => location.reload(), 450); })),
+      line("Guide de démarrage", "Revoir la visite rapide de Hikari", (() => { const b = h(`<button class="btn">${icon("sparkles")}<span>Revoir le guide</span></button>`); b.onclick = () => startTour(); return b; })()),
       line("Animations réduites", "Interface plus sobre, moins d'effets", toggle(S.reducedMotion, (v) => { S.reducedMotion = v; document.body.classList.toggle("reduced", v); applyUiBg(); saveSettings(); })),
       line("Fond de l'interface", "Graphe : des nœuds reliés qui suivent ta souris (clique dans le vide pour les disperser). Aurore : des nappes de couleur.", seg([{ v: "graph", label: "Graphe", icon: "globe" }, { v: "aurora", label: "Aurore", icon: "sparkles" }], S.uiBackground || "graph", (v) => { S.uiBackground = v; applyUiBg(); saveSettings(); })));
 
@@ -1601,6 +1603,50 @@
   }
 
   // ======================================================================
+  // first-launch tour: a light that moves from one part of the window to the next
+  // ======================================================================
+  const TOUR = [
+    { sel: '.nav-item[data-page="discover"]', page: "discover", t: "Trouve un fond", d: "Choisis Images ou Vidéos, cherche un thème, puis clique « Appliquer » sur une carte. C'est tout." },
+    { sel: "#target-picker", t: "Choisis l'écran", d: "Ici, tu décides quel écran reçoit le fond : tous, ou un seul." },
+    { sel: '.nav-item[data-page="library"]', t: "Ta bibliothèque", d: "Tous tes fonds sont rangés ici. Glisse tes propres vidéos et images dans la fenêtre pour les ajouter." },
+    { sel: '.nav-item[data-page="widgets"]', t: "Ajoute des widgets", d: "Horloge, musique, météo… posés sur ton fond d'écran, là où tu veux." },
+    { sel: '.nav-item[data-page="settings"]', t: "Réglages", d: "Hikari se met en pause tout seul quand tu joues. Tu peux aussi le lancer avec Windows et revoir ce guide." },
+  ];
+  function startTour() {
+    $("#tour")?.remove();
+    let i = 0;
+    const el = h(`<div id="tour"><div class="tour-ring"></div><div class="tour-bub glass"><small class="tour-n"></small><h3></h3><p></p><div class="tour-acts"><button class="btn ghost" data-t="skip">Passer</button><button class="btn primary" data-t="next"></button></div></div></div>`);
+    document.body.appendChild(el);
+    const ring = $(".tour-ring", el), bub = $(".tour-bub", el);
+    const close = () => { localStorage.setItem("hikari.tourDone", "1"); el.classList.add("out"); setTimeout(() => el.remove(), 300); removeEventListener("keydown", key, true); removeEventListener("resize", place); };
+    const key = (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } else if (e.key === "Enter" || e.key === "ArrowRight") { e.preventDefault(); next(); } };
+    function place() {
+      const s = TOUR[i], t = $(s.sel);
+      if (!t) return;
+      const r = t.getBoundingClientRect(), pad = 6;
+      Object.assign(ring.style, { left: r.left - pad + "px", top: r.top - pad + "px", width: r.width + pad * 2 + "px", height: r.height + pad * 2 + "px" });
+      const bw = 320, bh = bub.offsetHeight || 170;
+      let x = r.right + 18, y = r.top + r.height / 2 - bh / 2;
+      if (x + bw > innerWidth - 12) { x = Math.min(innerWidth - bw - 12, Math.max(12, r.left + r.width / 2 - bw / 2)); y = r.bottom + 16; }
+      bub.style.left = x + "px"; bub.style.top = Math.max(12, Math.min(innerHeight - bh - 12, y)) + "px";
+    }
+    function show() {
+      const s = TOUR[i];
+      if (s.page && st.page !== s.page) go(s.page);
+      $(".tour-n", bub).textContent = `${i + 1} / ${TOUR.length}`;
+      $("h3", bub).textContent = s.t; $("p", bub).textContent = s.d;
+      $('[data-t="next"]', bub).textContent = i === TOUR.length - 1 ? "C'est parti" : "Suivant";
+      bub.classList.remove("in"); void bub.offsetWidth; bub.classList.add("in");
+      place();
+    }
+    function next() { if (++i >= TOUR.length) close(); else show(); }
+    bub.onclick = (e) => { const a = e.target.closest("[data-t]")?.dataset.t; if (a === "skip") close(); if (a === "next") next(); };
+    addEventListener("keydown", key, true);
+    addEventListener("resize", place);
+    show();
+  }
+
+  // ======================================================================
   // boot
   // ======================================================================
   (async () => {
@@ -1622,5 +1668,6 @@
     requestAnimationFrame(() => document.body.classList.remove("booting"));
     setTimeout(markNav, 50);
     renderUpdate();
+    if (!localStorage.getItem("hikari.tourDone")) setTimeout(startTour, 1100);
   })();
 })();
