@@ -59,6 +59,103 @@
 
   const BASE = { sakura: 90, rain: 520, snow: 260, fireflies: 70, stars: 260, embers: 140 };
 
+  // ---------------------------------------------------------------------------------------------
+  // GPU path for the glow sprite effects (fireflies, embers). It takes the very same
+  // canvas calls as the 2D path (setTransform, rotate, drawImage, globalAlpha, composite mode)
+  // and draws all particles of a frame in one batch on the graphics card, instead of one canvas
+  // command each that the browser then has to replay. Same sprites, same positions, same blending.
+  // ---------------------------------------------------------------------------------------------
+  // Only effects whose GPU output was checked identical to the 2D one (max 2/255 = rounding). Snow and sakura are
+  // scaled down a lot and the browser filters them slightly differently on the GPU, so they keep the 2D path.
+  const GL_KINDS = new Set(["fireflies", "embers"]);
+
+  class SpriteBatch {
+    constructor(canvas) {
+      this.canvas = canvas;
+      const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: "low-power" });
+      if (!gl) throw new Error("no webgl");
+      this.gl = gl;
+      const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+      const pr = gl.createProgram();
+      gl.attachShader(pr, sh(gl.VERTEX_SHADER, "attribute vec2 p;attribute vec2 uv;attribute float a;uniform vec2 res;varying vec2 v;varying float al;void main(){v=uv;al=a;vec2 c=p/res*2.0-1.0;gl_Position=vec4(c.x,-c.y,0.0,1.0);}"));
+      gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, "precision mediump float;uniform sampler2D t;varying vec2 v;varying float al;void main(){gl_FragColor=texture2D(t,v)*al;}"));
+      gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error("link");
+      gl.useProgram(pr);
+      this.res = gl.getUniformLocation(pr, "res");
+      this.buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
+      const lp = gl.getAttribLocation(pr, "p"), lu = gl.getAttribLocation(pr, "uv"), la = gl.getAttribLocation(pr, "a");
+      gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 20, 0);
+      gl.enableVertexAttribArray(lu); gl.vertexAttribPointer(lu, 2, gl.FLOAT, false, 20, 8);
+      gl.enableVertexAttribArray(la); gl.vertexAttribPointer(la, 1, gl.FLOAT, false, 20, 16);
+      gl.enable(gl.BLEND);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      this.tex = new WeakMap();
+      this.data = new Float32Array(6 * 5 * 256);
+      this.n = 0;
+      this.cur = null; this.mode = "source-over";
+      this.globalAlpha = 1; this.globalCompositeOperation = "source-over";
+      this.m = [1, 0, 0, 1, 0, 0];
+      this.lost = false;
+      canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; });
+    }
+    texture(img) {
+      let t = this.tex.get(img);
+      if (t) return t;
+      const gl = this.gl;
+      t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.tex.set(img, t);
+      return t;
+    }
+    begin(W, H) {
+      const gl = this.gl;
+      gl.viewport(0, 0, W, H);
+      gl.uniform2f(this.res, W, H);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      this.n = 0; this.cur = null;
+      this.globalAlpha = 1; this.globalCompositeOperation = "source-over"; this.m = [1, 0, 0, 1, 0, 0];
+    }
+    // --- the subset of CanvasRenderingContext2D the sprite effects use ---
+    clearRect() { }
+    setTransform(a, b, c, d, e, f) { this.m = [a, b, c, d, e, f]; }
+    rotate(r) {
+      const [a, b, c, d, e, f] = this.m, cs = Math.cos(r), sn = Math.sin(r);
+      this.m = [a * cs + c * sn, b * cs + d * sn, c * cs - a * sn, d * cs - b * sn, e, f];
+    }
+    drawImage(img, x, y, w, h) {
+      if (w === undefined) { w = img.width; h = img.height; }
+      const t = this.texture(img), mode = this.globalCompositeOperation;
+      if (t !== this.cur || mode !== this.mode || this.n === 256) this.flush(t, mode);
+      const [a, b, c, d, e, f] = this.m, al = this.globalAlpha;
+      const X = (px, py) => a * px + c * py + e, Y = (px, py) => b * px + d * py + f;
+      const x1 = x + w, y1 = y + h, o = this.n * 30, D = this.data;
+      const put = (i, px, py, u, v) => { const k = o + i * 5; D[k] = X(px, py); D[k + 1] = Y(px, py); D[k + 2] = u; D[k + 3] = v; D[k + 4] = al; };
+      put(0, x, y, 0, 0); put(1, x1, y, 1, 0); put(2, x, y1, 0, 1);
+      put(3, x, y1, 0, 1); put(4, x1, y, 1, 0); put(5, x1, y1, 1, 1);
+      this.n++;
+    }
+    flush(nextTex, nextMode) {
+      const gl = this.gl;
+      if (this.n > 0 && this.cur) {
+        gl.bindTexture(gl.TEXTURE_2D, this.cur);
+        if (this.mode === "lighter") gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.bufferData(gl.ARRAY_BUFFER, this.data.subarray(0, this.n * 30), gl.STREAM_DRAW);
+        gl.drawArrays(gl.TRIANGLES, 0, this.n * 6);
+      }
+      this.n = 0;
+      if (nextTex !== undefined) { this.cur = nextTex; this.mode = nextMode; }
+    }
+    end() { this.flush(); }
+  }
+
   class Effects {
     constructor(canvas) {
       this.canvas = canvas;
@@ -68,11 +165,33 @@
       this.time = 0;
       this.shooting = null;
       this.sprites = {};
+      // a second, GPU canvas stacked on the 2D one; used for the sprite effects when WebGL is available
+      try {
+        const c2 = canvas.cloneNode(false); c2.removeAttribute("id"); c2.style.visibility = "hidden";
+        canvas.after(c2);
+        this.batch = new SpriteBatch(c2);
+      } catch (e) { this.batch = null; }
+      this.onGpu = false;
+    }
+
+    useGpu() { return !!this.batch && !this.batch.lost && GL_KINDS.has(this.kind); }
+
+    /** Shows the canvas that draws the current effect and blanks the other one. */
+    route() {
+      const gpu = this.useGpu();
+      if (gpu === this.onGpu) return;
+      this.onGpu = gpu;
+      if (this.batch) {
+        this.batch.canvas.style.visibility = gpu ? "" : "hidden";
+        if (!gpu && !this.batch.lost) { const gl = this.batch.gl; gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+      }
+      if (gpu) this.g.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
 
     resize(w, h) {
       if (this.canvas.width !== w || this.canvas.height !== h) {
         this.canvas.width = w; this.canvas.height = h;
+        if (this.batch) { this.batch.canvas.width = w; this.batch.canvas.height = h; }
         if (this.kind !== "none") this.configure(this.opts, true);
       }
     }
@@ -86,6 +205,7 @@
       this.opts = Object.assign({}, opts);
       this.kind = kind;
       if (colorChanged || !sameKind) this.sprites = {};
+      this.route();
       if (kind === "none") { this.parts = []; this.clear(); return; }
       if (!sameKind || force) this.parts = [];
       while (this.parts.length < target) this.parts.push(this.spawn(true));
@@ -115,7 +235,10 @@
     /** dt in seconds, mouse 0..1, audio {bass,mid,high} */
     frame(dt, mouse, audio, parallax) {
       if (this.kind === "none") return;
-      const g = this.g, W = this.canvas.width, H = this.canvas.height, o = this.opts;
+      this.route();
+      const gpu = this.onGpu;
+      const g = gpu ? this.batch : this.g, W = this.canvas.width, H = this.canvas.height, o = this.opts;
+      if (gpu) g.begin(W, H);
       const spd = (o.effectSpeed ?? 1) * (1 + audio.bass * (o.audioReact || 0) * 1.5);
       const px = (mouse.x - 0.5) * parallax * 60, py = (mouse.y - 0.5) * parallax * 40;
       this.time += dt;
@@ -247,6 +370,7 @@
           break;
         }
       }
+      if (gpu) g.end();
     }
   }
 
