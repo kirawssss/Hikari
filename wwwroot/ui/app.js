@@ -376,8 +376,15 @@
   page.addEventListener("pointermove", (e) => {
     const c = e.target.closest(".card");
     if (!c || st.settings.reducedMotion) return;
-    const r = c.getBoundingClientRect();
-    const px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
+    // measured once, flat, when the cursor comes in: a card measured while tilted reads a shifted box, and the tilt
+    // fed on itself. The angle can never go past its small maximum.
+    let r = c._flat;
+    if (!r || r.y !== page.scrollTop) {
+      const b = c.getBoundingClientRect();
+      r = c._flat = { cx: b.left + b.width / 2, cy: b.top + b.height / 2, w: c.offsetWidth || b.width, h: c.offsetHeight || b.height, y: page.scrollTop };
+    }
+    const clamp01 = (v) => Math.min(1, Math.max(0, v));
+    const px = clamp01(0.5 + (e.clientX - r.cx) / r.w), py = clamp01(0.5 + (e.clientY - r.cy) / r.h);
     c.style.setProperty("--ry", ((px - 0.5) * 10).toFixed(2) + "deg");
     c.style.setProperty("--rx", ((0.5 - py) * 8).toFixed(2) + "deg");
     c.style.setProperty("--cx", (px * 100).toFixed(1) + "%");
@@ -385,7 +392,7 @@
   });
   page.addEventListener("pointerout", (e) => {
     const c = e.target.closest(".card");
-    if (c && !c.contains(e.relatedTarget)) { c.style.setProperty("--rx", "0deg"); c.style.setProperty("--ry", "0deg"); }
+    if (c && !c.contains(e.relatedTarget)) { c._flat = null; c.style.setProperty("--rx", "0deg"); c.style.setProperty("--ry", "0deg"); }
   });
 
   // hover previews (video files and live shaders)
