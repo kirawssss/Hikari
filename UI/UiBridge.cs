@@ -35,6 +35,35 @@ internal sealed class UiBridge : IDisposable
         _mgr.Widgets.LayoutChanged += OnLayout;
         _mgr.Widgets.PresetsChanged += OnPresets;
         _mgr.Updater.Changed += OnUpdate;
+        if (_mgr.Occlusion != null) _mgr.Occlusion.Probe += CheckHidden;
+        _window.StateChanged += OnWindowEvent;
+        _window.Activated += OnWindowEvent;
+        _window.LocationChanged += OnWindowEvent;
+        _hideTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        _hideTimer.Tick += (_, _) => { _hideTimer.Stop(); if (IsHiddenNow()) SetUiHidden(true); };
+        _pollTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _pollTimer.Tick += (_, _) => CheckHidden();
+        _pollTimer.Start();
+    }
+
+    // ---- the window stops animating while nobody can see it (minimized or covered), and resumes at once ----
+    private readonly System.Windows.Threading.DispatcherTimer _hideTimer, _pollTimer;
+    private bool _uiHidden;
+    private void OnWindowEvent(object? s, EventArgs e) => CheckHidden();
+    private bool IsHiddenNow() =>
+        _mgr.Occlusion?.IsWindowHidden(new System.Windows.Interop.WindowInteropHelper(_window).Handle) ?? _window.WindowState == System.Windows.WindowState.Minimized;
+    private void CheckHidden()
+    {
+        bool hidden;
+        try { hidden = IsHiddenNow(); } catch { hidden = false; }
+        if (!hidden) { _hideTimer.Stop(); SetUiHidden(false); }
+        else if (!_uiHidden && !_hideTimer.IsEnabled) _hideTimer.Start();
+    }
+    private void SetUiHidden(bool v)
+    {
+        if (v == _uiHidden) return;
+        _uiHidden = v;
+        Emit("uiHidden", v);
     }
 
     private void OnUpdate() => Emit("update", _mgr.Updater.Snapshot());
@@ -61,6 +90,11 @@ internal sealed class UiBridge : IDisposable
         _mgr.Widgets.LayoutChanged -= OnLayout;
         _mgr.Widgets.PresetsChanged -= OnPresets;
         _mgr.Updater.Changed -= OnUpdate;
+        if (_mgr.Occlusion != null) _mgr.Occlusion.Probe -= CheckHidden;
+        _window.StateChanged -= OnWindowEvent;
+        _window.Activated -= OnWindowEvent;
+        _window.LocationChanged -= OnWindowEvent;
+        _hideTimer.Stop(); _pollTimer.Stop();
         _mgr.SetUiFeeds(Array.Empty<string>(), false);
         _searchCts?.Cancel();
     }

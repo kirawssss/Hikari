@@ -52,6 +52,8 @@ internal sealed class DesktopOcclusion : IDisposable
     /// <summary>Monitors (device names) whose wallpaper cannot be seen right now.</summary>
     public HashSet<string> Hidden { get; } = new();
     public event Action? Changed;
+    /// <summary>Raised for every window change of another app (on the UI thread), so our own window can re-check itself.</summary>
+    public event Action? Probe;
     public bool Enabled { get; set; } = true;
 
     public DesktopOcclusion()
@@ -71,6 +73,7 @@ internal sealed class DesktopOcclusion : IDisposable
     private void OnEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
         if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return; // windows only, not their parts
+        Probe?.Invoke();
         bool leaving = evt is EVENT_SYSTEM_MINIMIZESTART or EVENT_SYSTEM_MOVESIZESTART or EVENT_OBJECT_HIDE or EVENT_OBJECT_CLOAKED or EVENT_OBJECT_DESTROY;
         if ((leaving || evt == EVENT_SYSTEM_FOREGROUND) && Hidden.Count > 0)
         {
@@ -136,6 +139,32 @@ internal sealed class DesktopOcclusion : IDisposable
             }
         }
         return result;
+    }
+
+    /// <summary>True when one of our own windows is minimized, on another virtual desktop, or entirely covered by an
+    /// opaque window of another app placed above it.</summary>
+    public bool IsWindowHidden(IntPtr own)
+    {
+        if (own == IntPtr.Zero) return false;
+        if (IsIconic(own)) return true;
+        if (!Native.IsWindowVisible(own)) return true;
+        if (DwmGetWindowAttribute(own, DWMWA_CLOAKED, out int cloaked, 4) == 0 && cloaked != 0) return true;
+        if (DwmGetWindowAttribute(own, DWMWA_EXTENDED_FRAME_BOUNDS, out Native.RECT me, Marshal.SizeOf<Native.RECT>()) != 0) return false;
+        var fg = Native.GetForegroundWindow();
+        if (fg == own) return false;
+        if (fg != IntPtr.Zero && ShellOverlays.Contains(Native.ClassName(fg))) return false;
+        bool hidden = false;
+        Native.EnumWindows((h, _) =>
+        {
+            if (h == own) return false; // only windows above ours can hide it
+            var kind = Opacity(h);
+            if (kind == Cover.No) return true;
+            if (kind == Cover.Layered && !Native.IsZoomed(h) && h != fg) return true;
+            if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out Native.RECT r, Marshal.SizeOf<Native.RECT>()) == 0
+                && r.Left <= me.Left && r.Top <= me.Top && r.Right >= me.Right && r.Bottom >= me.Bottom) { hidden = true; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return hidden;
     }
 
     private enum Cover { No, Opaque, Layered }

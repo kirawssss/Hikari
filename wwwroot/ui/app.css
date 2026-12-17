@@ -443,3 +443,6 @@ body.hidden-win .blob, body.hidden-win .screens-inner { animation-play-state: pa
 body.bg-graph #graph { display: block; }
 body.bg-graph .blob { opacity: .22; filter: saturate(.8); }
 body.bg-graph #spot { opacity: .45; }
+
+/* window covered or minimized: freeze CSS animations (resumed where they were) */
+body.ui-frozen *, body.ui-frozen *::before, body.ui-frozen *::after { animation-play-state: paused !important; }

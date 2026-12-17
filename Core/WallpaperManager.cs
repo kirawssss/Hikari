@@ -31,6 +31,7 @@ public sealed class WallpaperManager : IDisposable
     private readonly Dictionary<string, WallpaperWindow> _windows = new();
     private readonly HashSet<string> _gamePaused = new();
     private DesktopOcclusion? _occlusion;
+    internal DesktopOcclusion? Occlusion => _occlusion;
     private readonly AudioAnalyzer _audio = new();
     private readonly DispatcherTimer _streamTimer;
     private readonly DispatcherTimer _gameTimer;

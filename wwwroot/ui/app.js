@@ -1,4 +1,4 @@
-﻿// Hikari — library UI.
+// Hikari — library UI.
 (() => {
   "use strict";
 
@@ -1490,6 +1490,21 @@
     updateNavCount();
     if (st.page === "library" && before !== lib.map((i) => i.id).join()) renderLibGrid();
     renderNow();
+  });
+
+  // ---------- window hidden (minimized or covered): freeze every animation, resume instantly ----------
+  let uiFrozen = false;
+  on("uiHidden", (v) => {
+    if (v === uiFrozen) return;
+    uiFrozen = v;
+    document.body.classList.toggle("ui-frozen", v);
+    if (graph) graph.freeze(v);
+    postFrames({ t: v ? "pause" : "resume" });
+    postPreview({ t: v ? "pause" : "resume" });
+    for (const vd of document.querySelectorAll("video")) {
+      if (v) { vd.dataset.frozePlay = vd.paused ? "" : "1"; vd.pause(); }
+      else if (vd.dataset.frozePlay) { vd.dataset.frozePlay = ""; vd.play().catch(() => { }); }
+    }
   });
 
   // ---------- updates ----------

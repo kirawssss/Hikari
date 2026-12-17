@@ -25,8 +25,10 @@
 
     start() { this.on = true; this.c.style.display = ""; this.resize(); this.wake(); }
     stop() { cancelAnimationFrame(this.raf); this.raf = 0; }
+    /** Frozen while the window cannot be seen: keeps the last frame, resumes exactly where it was. */
+    freeze(v) { this.frozen = v; if (v) this.stop(); else this.wake(); }
     disable() { this.on = false; this.stop(); this.c.style.display = "none"; }
-    wake() { if (this.on && !this.raf && !document.hidden) { this.last = performance.now(); this.raf = requestAnimationFrame(this.loop); } }
+    wake() { if (this.on && !this.raf && !document.hidden && !this.frozen) { this.last = performance.now(); this.raf = requestAnimationFrame(this.loop); } }
 
     resize() {
       if (!this.on) return;
