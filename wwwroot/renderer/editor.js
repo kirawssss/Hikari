@@ -424,6 +424,13 @@
         let bx = null, by = null;
         for (const a of fx) for (const c of cx) if (Math.abs(a - c) < th && (!bx || Math.abs(a - c) < Math.abs(bx.d))) bx = { d: c - a, c };
         for (const a of fy) for (const c of cy) if (Math.abs(a - c) < th && (!by || Math.abs(a - c) < Math.abs(by.d))) by = { d: c - a, c };
+        // side by side: the moved widget's edge lands a small gap away from a neighbour's opposite edge
+        const gap = Math.round(Math.min(W, H) * 0.012);
+        for (const o of others) {
+          const nearY = r0.b + dy > o.t - 40 && r0.t + dy < o.b + 40, nearX = r0.r + dx > o.l - 40 && r0.l + dx < o.r + 40;
+          if (nearX) for (const [a, c] of [[r0.t + dy, o.b + gap], [r0.b + dy, o.t - gap]]) if (Math.abs(a - c) < th * 1.5 && (!by || Math.abs(a - c) < Math.abs(by.d))) by = { d: c - a, c: a < c ? o.b : o.t };
+          if (nearY) for (const [a, c] of [[r0.l + dx, o.r + gap], [r0.r + dx, o.l - gap]]) if (Math.abs(a - c) < th * 1.5 && (!bx || Math.abs(a - c) < Math.abs(bx.d))) bx = { d: c - a, c: a < c ? o.r : o.l };
+        }
         if (bx) { dx += bx.d; lines.push(["x", bx.c]); }
         if (by) { dy += by.d; lines.push(["y", by.c]); }
       }
@@ -773,7 +780,7 @@
         if (!types.length) continue;
         listEl.appendChild(h(`<div class="ec-sect">${esc(catName)}</div>`));
         for (const t of types) {
-          const c = h(`<button class="ec-type tile" title="${esc(t.desc || t.name)}"><span class="ic">${ico(t.icon)}</span><b>${esc(t.name)}</b>${t.variants.length > 1 ? `<em>${t.variants.length}</em>` : ""}</button>`);
+          const c = h(`<button class="ec-type tile" title="${esc((t.desc || t.name) + (t.interactive ? " · Cliquable sur le bureau" : ""))}"><span class="ic">${ico(t.icon)}</span><b>${esc(t.name)}</b>${t.variants.length > 1 ? `<em>${t.variants.length}</em>` : ""}${t.interactive ? `<i class="clk" aria-label="Cliquable">${ico("play")}</i>` : ""}</button>`);
           c.onclick = () => { if (!c._dragged) addWidget(t.type); c._dragged = false; };
           c.addEventListener("pointerdown", (e) => paletteDrag(e, c, t.type));
           listEl.appendChild(c);
@@ -848,11 +855,30 @@
       catch (e) { toast("Échec : " + e.message, "x"); }
     };
     box.appendChild(save);
+    const share = h(`<div class="ec-card"><b>Partager</b><small>Enregistre cette mise en page dans un petit fichier à envoyer à un ami, ou ouvre celui qu'on t'a envoyé.</small><div class="ec-line wrap"></div></div>`);
+    $(".ec-line", share).append(
+      btn("Exporter", "download", async () => {
+        if (!list().length) return toast("Ajoute d'abord des widgets", "x");
+        try { const r = await R.call("wExport", { name: E.title || "Mise en page", widgets: clone(list()) }); if (r && r.saved) toast(`Enregistré : ${r.file}`, "check"); }
+        catch (e) { toast("Échec : " + e.message, "x"); }
+      }),
+      btn("Importer", "open", async () => {
+        try {
+          const r = await R.call("wImport", {});
+          if (!r || !Array.isArray(r.widgets)) return;
+          presetCard({ name: r.name, widgets: r.widgets }, false).querySelector('[data-a="replace"]').click();
+        } catch (e) { toast(e.message, "x"); }
+      }));
+    box.appendChild(share);
     box.appendChild(sect("Mes presets"));
     if (!E.presets.length) box.appendChild(h(`<div class="ec-empty small">Tes presets apparaîtront ici.</div>`));
     E.presets.forEach((p) => box.appendChild(presetCard(p, true)));
+    const builtins = HW.BUILTIN_PRESETS();
+    box.appendChild(sect("Kits prêts à l'emploi"));
+    box.appendChild(h(`<div class="ec-note">Des widgets déjà groupés : ils bougent et réagissent à la musique ensemble.</div>`));
+    builtins.filter((p) => p.kit).forEach((p) => box.appendChild(presetCard(p, false)));
     box.appendChild(sect("Presets Hikari"));
-    HW.BUILTIN_PRESETS().forEach((p) => box.appendChild(presetCard(p, false)));
+    builtins.filter((p) => !p.kit).forEach((p) => box.appendChild(presetCard(p, false)));
     box.appendChild(sect("Mise en page par défaut"));
     const def = h(`<div class="ec-card"><small>Elle s'affiche sur tous les fonds qui n'ont pas leurs propres widgets.</small><div class="ec-line wrap"></div></div>`);
     const line = $(".ec-line", def);
@@ -948,6 +974,11 @@
     const add = (...els) => els.forEach((e) => e && body.appendChild(e));
 
     if (E.tab === "w") {
+      if (d.interactive) {
+        const on = s.interactive !== false;
+        const c = h(`<div class="ec-note clk">${ico("play")}<span><b>Cliquable sur ton bureau.</b> Ses boutons marchent directement sur le fond d'écran, sans ouvrir Hikari.</span></div>`);
+        add(c, toggle("Cliquable sur le bureau", on, (v) => { snapshot(); w.s.interactive = v; changed(w, "s"); renderRight(); }, "Désactive-le si le widget gêne tes icônes"));
+      }
       for (const f of d.props || []) {
         if (f.show && !f.show(w.p)) continue;
         if (f.t === "variants") {
@@ -1066,7 +1097,6 @@
       add(text("Nom du calque", w.name || "", (v) => { w.name = v.trim() || undefined; queueSave(); drawBoxes(); }, layerName(w)));
       add(toggle("Verrouiller", w.locked, (v) => { snapshot(); w.locked = v; changed(w, "geo"); }, "Empêche de le déplacer par erreur"));
       add(toggle("Masquer", w.hidden, (v) => { snapshot(); w.hidden = v; changed(w, "s"); }));
-      if (d.interactive) add(toggle("Cliquable sur le bureau", s.interactive !== false, (v) => { snapshot(); w.s.interactive = v; changed(w, "s"); }, "Désactive-le si le widget gêne tes icônes"));
     }
     if (sameSel) body.scrollTop = keepScroll;
     E.lastInspect = E.sel.join() + E.tab;

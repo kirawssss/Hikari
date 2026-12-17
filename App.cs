@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -53,6 +53,7 @@ public sealed class App : Application
         _mgr = new WallpaperManager(library);
         Lang.Setting = _mgr.Settings.Language ?? "auto";
         _mgr.StateChanged += UpdateTray;
+        _mgr.Notice += text => Dispatcher.InvokeAsync(() => _tray?.ShowBalloonTip(2500, "Hikari", text, Forms.ToolTipIcon.None));
         _mgr.OpenUiRequested += () => Dispatcher.InvokeAsync(ShowWindow);
         if (e.Args.Contains("--updated")) _mgr.Updater.JustUpdated = "ok";
         else if (e.Args.Contains("--update-failed")) _mgr.Updater.JustUpdated = "failed";

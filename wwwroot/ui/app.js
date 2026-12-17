@@ -63,6 +63,11 @@
           if (a.source === "pexels") return { items: [], hasMore: false, error: "NEEDKEY:pexels" };
           return { items: Array.from({ length: 18 }, (_, i) => ({ source: a.source, remoteId: a.page + "-" + i, title: ["Sakura street", "Night city", "Lofi room", "Sunset sea", "Starry sky", "Rainy alley"][i % 6], type: a.source === "wallhaven" ? "image" : "video", thumb: grad(i), url: "", width: 3840, height: 2160, author: "demo" })), hasMore: a.page < 3 };
         case "taste": (window.__mockTaste ||= []).push(...a.events); return null;
+        case "tasteSeed": case "undo": case "lockScreenNow": return a && cmd === "undo" ? true : {};
+        case "download": return { id: "dl-" + a.item.remoteId, title: a.item.title, type: a.item.type, source: a.item.source, settings: {} };
+        case "tasteMoreLike": return { query: (a.item.title || "").split(" ")[0] };
+        case "diskUsage": return [{ id: "x1", title: "Night city", size: 412e6, type: "video", inUse: true }, { id: "x2", title: "Rainy alley", size: 251e6, type: "video", stale: true }, { id: "x3", title: "Starry sky", size: 18e6, type: "image", favorite: true }];
+        case "freeSpace": return { count: 1, bytes: 251e6 };
         case "tasteTop": return [{ feature: "rain", pref: 0.6 }, { feature: "cyberpunk", pref: 0.5 }, { feature: "night", pref: 0.3 }];
         default: return null;
       }
@@ -75,7 +80,7 @@
   const st = {
     settings: {}, monitors: [], library: [], playlists: [], paused: false, cacheBytes: 0, version: "", update: null, updHidden: "",
     target: "all", page: "discover",
-    discover: { kind: "video", source: "foryou", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0 },
+    discover: { kind: "video", source: "foryou", query: "", page: 1, orientation: "landscape", sort: "top", items: [], hasMore: false, loading: false, error: null, token: 0, filters: { color: "", tone: "", noPeople: false } },
     libFilter: "all", libQuery: "",
     downloads: new Map(),
     selMonitor: null,
@@ -96,10 +101,41 @@
   // ======================================================================
   // effects: toasts, ripple, burst, springy segmented control
   // ======================================================================
-  function toast(msg, kind = "ok", ic = "check") {
+  function toast(msg, kind = "ok", ic = "check", action) {
     const t = h(`<div class="toast glass ${kind}"><span class="ti">${icon(kind === "err" ? "x" : ic)}</span><span>${esc(msg)}</span></div>`);
+    const out = () => { if (t.classList.contains("out")) return; t.classList.add("out"); setTimeout(() => t.remove(), 320); };
+    if (action) {
+      const b = h(`<button class="toast-act">${icon(action.icon || "undo")}<span>${esc(action.label)}</span></button>`);
+      b.onclick = () => { out(); action.fn(); };
+      t.appendChild(b);
+    }
     $("#toasts").appendChild(t);
-    setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 320); }, kind === "err" ? 4800 : 2800);
+    // a toast with a button stays longer, and waits while the cursor is on it
+    let timer = 0;
+    const arm = () => { clearTimeout(timer); timer = setTimeout(out, action ? 7000 : kind === "err" ? 4800 : 2800); };
+    if (action) { t.addEventListener("pointerenter", () => clearTimeout(timer)); t.addEventListener("pointerleave", arm); }
+    arm();
+  }
+  // Every change of wallpaper made here can be taken back from its toast. A wallpaper downloaded just for this goes away too.
+  function appliedToast(where, freshId) {
+    toast(`Appliqué sur ${where || targetLabel()}`, "ok", "sparkles", {
+      label: "Annuler", icon: "undo",
+      fn: async () => {
+        try {
+          await call("undo");
+          if (freshId) {
+            await call("remove", { itemId: freshId });
+            st.library = st.library.filter((i) => i.id !== freshId); updateNavCount();
+            for (const it of st.discover.items) if (it.libraryId === freshId) {
+              it.libraryId = null;
+              const c = $(`.card[data-key="${CSS.escape(it.source + ":" + it.remoteId)}"]`);
+              if (c) c.replaceWith(remoteCard(it, 0));
+            }
+          }
+          toast(freshId ? "Fond précédent remis, le nouveau est retiré" : "Fond précédent remis", "ok", "undo");
+        } catch (e) { toast(e.message, "err"); }
+      },
+    });
   }
 
   document.addEventListener("pointerdown", (e) => {
@@ -205,11 +241,15 @@
     { id: "playlists", label: "Playlists", icon: "list" },
     { id: "settings", label: "Réglages", icon: "settings" },
   ];
+  // a dot on the pages that got something new since the last version the user opened, until they visit them
+  const NEWS = { discover: "1.4.2", widgets: "1.4.2", settings: "1.4.2" };
+  const veteran = !!localStorage.getItem("hikari.tourDone");
+  const isNew = (id) => veteran && NEWS[id] && localStorage.getItem("hikari.seen." + id) !== NEWS[id];
   function renderNav() {
     const nav = $("#nav");
     $$(".nav-item", nav).forEach((n) => n.remove());
     NAV.forEach((n, i) => {
-      const b = h(`<button class="nav-item" data-page="${n.id}" style="--i:${i}">${icon(n.icon)}<span>${n.label}</span>${n.id === "library" ? `<span class="count">${st.library.length}</span>` : ""}</button>`);
+      const b = h(`<button class="nav-item" data-page="${n.id}" style="--i:${i}">${icon(n.icon)}<span>${n.label}</span>${n.id === "library" ? `<span class="count">${st.library.length}</span>` : ""}${isNew(n.id) ? `<span class="newdot" title="Nouveau"></span>` : ""}</button>`);
       b.addEventListener("click", () => go(n.id));
       nav.appendChild(b);
     });
@@ -281,7 +321,7 @@
       e.preventDefault(); e.stopPropagation();
       await call("apply", { itemId: id, monitor: monitorId });
       burstFrom(el);
-      toast(`Appliqué sur ${monitorName(monitorId)}`, "ok", "sparkles");
+      appliedToast(monitorName(monitorId));
     });
   }
 
@@ -293,6 +333,7 @@
   function go(page) {
     if (page === st.page && $("#page").childElementCount) { render(); return; }
     st.page = page;
+    if (NEWS[page]) { localStorage.setItem("hikari.seen." + page, NEWS[page]); $(`.nav-item[data-page="${page}"] .newdot`)?.remove(); }
     markNav();
     const el = $("#page");
     if (el.childElementCount && !st.settings.reducedMotion) {
@@ -475,6 +516,43 @@
     pixabay: { name: "Pixabay", url: "https://pixabay.com/api/docs/", field: "pixabayKey" },
   };
 
+  // Filters: a colour and a light or dark mood are added to the search (the sites search their tags); "Sans personnage"
+  // hides wallpapers whose title names a person or a character.
+  const COLORS = [
+    { v: "red", label: "Rouge", c: "#ef4444" }, { v: "orange", label: "Orange", c: "#f97316" }, { v: "yellow", label: "Jaune", c: "#eab308" },
+    { v: "green", label: "Vert", c: "#22c55e" }, { v: "blue", label: "Bleu", c: "#3b82f6" }, { v: "purple", label: "Violet", c: "#8b5cf6" },
+    { v: "pink", label: "Rose", c: "#ec4899" }, { v: "monochrome", label: "Noir et blanc", c: "linear-gradient(135deg,#fff 50%,#111 50%)" },
+  ];
+  const PEOPLE = /\b(girls?|boys?|wom[ae]n|m[ae]n|guys?|lady|ladies|kids?|child(ren)?|people|person|characters?|waifu|husbando|princess|prince|warrior|samurai|ninja|knight|witch|maid|idol|selfie|portrait|face|couple|hero(ine)?|villain|soldier|elf|mage|chan|kun|san|loli|cosplay)\b/i;
+  const effQuery = (d) => [d.query, d.filters.color, d.filters.tone].filter(Boolean).join(" ");
+  const filterCount = (d) => (d.filters.color ? 1 : 0) + (d.filters.tone ? 1 : 0) + (d.filters.noPeople ? 1 : 0);
+  function openFilters(anchor, onChange) {
+    const d = st.discover, f = d.filters;
+    $(".filters-pop")?.remove();
+    const pop = h(`<div class="filters-pop glass" role="dialog" aria-label="Filtres">
+      <div class="section-title">Couleur dominante</div>
+      <div class="swatches">${COLORS.map((c) => `<button class="sw ${f.color === c.v ? "on" : ""}" data-c="${c.v}" title="${c.label}" aria-label="${c.label}" aria-pressed="${f.color === c.v}" style="background:${c.c}"></button>`).join("")}</div>
+      <div class="section-title">Ambiance</div>
+      <div class="tones"><button class="chip ${f.tone === "bright" ? "on" : ""}" data-t="bright">${icon("sun")}Clair</button><button class="chip ${f.tone === "dark" ? "on" : ""}" data-t="dark">${icon("moon")}Sombre</button></div>
+      <label class="np"><input type="checkbox" ${f.noPeople ? "checked" : ""}><span>Sans personnage</span></label>
+      <div class="fp-foot"><button class="btn sm ghost" data-reset>Tout effacer</button></div></div>`);
+    const r = anchor.getBoundingClientRect();
+    Object.assign(pop.style, { left: Math.min(innerWidth - 300, r.left) + "px", top: r.bottom + 8 + "px" });
+    const changed = () => { onChange(); pop.remove(); };
+    pop.addEventListener("click", (e) => {
+      const sw = e.target.closest("[data-c]"), tn = e.target.closest("[data-t]");
+      if (sw) { f.color = f.color === sw.dataset.c ? "" : sw.dataset.c; changed(); }
+      else if (tn) { f.tone = f.tone === tn.dataset.t ? "" : tn.dataset.t; changed(); }
+      else if (e.target.closest("[data-reset]")) { Object.assign(f, { color: "", tone: "", noPeople: false }); changed(); }
+    });
+    $("input", pop).addEventListener("change", (e) => { f.noPeople = e.target.checked; changed(); });
+    document.body.appendChild(pop);
+    const away = (e) => { if (!pop.contains(e.target) && e.target !== anchor && !anchor.contains(e.target)) { pop.remove(); removeEventListener("pointerdown", away, true); removeEventListener("keydown", esc_, true); } };
+    const esc_ = (e) => { if (e.key === "Escape") { pop.remove(); anchor.focus(); removeEventListener("keydown", esc_, true); } };
+    addEventListener("pointerdown", away, true); addEventListener("keydown", esc_, true);
+    $("button", pop).focus();
+  }
+
   function resetDiscover() { Object.assign(st.discover, { page: 1, items: [], hasMore: false, error: null }); st.discover.token++; }
   const personalize = () => st.settings.personalize !== false;
   const tagsOf = (d) => d.source === "foryou" ? TAGS["all" + d.kind] : TAGS[d.source] || [];
@@ -502,7 +580,7 @@
     }, { root: page, threshold: [0, 0.6] });
     addEventListener("beforeunload", flush);
     return {
-      push, flush,
+      push, flush, pack,
       watch(card) { if (personalize() && !seen.has(card.dataset.key)) io.observe(card); },
       reset() { seen.clear(); },
     };
@@ -546,6 +624,12 @@
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
     inp.addEventListener("input", debounce(doSearch, 650));
     tb.appendChild(search);
+    if (d.source !== "catalog") {
+      const n = filterCount(d);
+      const fb = h(`<button class="btn ${n ? "primary" : ""}" style="height:44px;border-radius:16px" aria-haspopup="dialog">${icon("filter")}<span>Filtres${n ? " · " + n : ""}</span></button>`);
+      fb.onclick = () => openFilters(fb, () => { resetDiscover(); render(); });
+      tb.appendChild(fb);
+    }
     tb.appendChild(h(`<div class="grow"></div>`));
     if (d.source !== "catalog") {
       const o = h(`<div class="glass pill" style="padding:4px;height:44px;display:flex;align-items:center"></div>`);
@@ -614,17 +698,33 @@
     skels.forEach((s) => grid.appendChild(s));
     let res;
     taste.flush();   // so a new "Pour toi" page already knows what was just looked at
-    try { res = await call("search", { source: d.source, kind: d.kind, query: d.query, page: d.page, orientation: d.orientation, sort: d.sort }); }
+    // every site's answer is shown as soon as it arrives (combined searches): the page fills in while slower sites still load
+    const shown = new Set(d.items.map((it) => it.source + ":" + it.remoteId));
+    let n = 0;
+    const add = (items) => {
+      for (const it of items) {
+        const k = it.source + ":" + it.remoteId;
+        if (shown.has(k)) continue;
+        if (d.source === "catalog" && it.type !== d.kind) continue;
+        if (d.filters.noPeople && PEOPLE.test(it.title || "")) continue;
+        shown.add(k); d.items.push(it);
+        const sk = $(".skeleton", grid);
+        const c = remoteCard(it, n++);
+        if (sk) sk.replaceWith(c); else grid.appendChild(c);
+      }
+    };
+    const stream = d.source.startsWith("all") ? ++streamSeq : 0;
+    streamAdd = stream ? (m) => { if (m.stream === stream && token === d.token && document.body.contains(box)) add(m.items); } : null;
+    try { res = await call("search", { source: d.source, kind: d.kind, query: effQuery(d), page: d.page, orientation: d.orientation, sort: d.sort, stream }); }
     catch (e) { res = { items: [], error: e.message }; }
     d.loading = false;
+    streamAdd = null;
     if (token !== d.token || !document.body.contains(box)) return;
-    skels.forEach((s) => s.remove());
-    if (res.error) return showDiscoverError(box, res.error);
-    if (d.source === "catalog") res.items = res.items.filter((it) => it.type === d.kind);
-    const start = d.items.length;
-    d.items.push(...res.items);
+    if (res.error && !n) { skels.forEach((s) => s.remove()); return showDiscoverError(box, res.error); }
+    add(res.items);
+    $$(".skeleton", grid).forEach((s) => s.remove());
     d.hasMore = res.hasMore;
-    res.items.forEach((it, i) => grid.appendChild(remoteCard(it, i)));
+    showDown(box, res.down || []);
     if (!d.items.length) {
       box.innerHTML = "";
       box.appendChild(h(`<div class="empty glass"><div><div class="big">${icon(d.source === "catalog" ? "link" : "search")}</div><h3>${d.source === "catalog" ? "Ton catalogue est vide" : "Aucun résultat"}</h3><p>${d.source === "catalog" ? "Ajoute des liens directs vers des vidéos (.mp4, .webm) ou des images : Hikari les télécharge et les anime." : "Essaie un autre mot-clé, en anglais de préférence."}</p></div></div>`));
@@ -633,6 +733,18 @@
     }
     d.page++;
     addSentinel(box);
+  }
+
+  let streamSeq = 0, streamAdd = null;
+  on("searchPart", (m) => streamAdd && streamAdd(m));
+
+  // a partner site that did not answer: say so quietly, the others are still shown
+  function showDown(box, down) {
+    $(".down-note", box)?.remove();
+    if (!down.length) return;
+    const names = down.map((s) => CREDIT[s] || (SOURCES.find((x) => x.v === s) || {}).label || s);
+    const note = h(`<div class="down-note">${icon("globe")}<span>${esc(names.join(", "))} ${names.length > 1 ? "ne répondent" : "ne répond"} pas en ce moment : les autres sites sont affichés.</span></div>`);
+    box.prepend(note);
   }
 
   function addSentinel(box) {
@@ -675,8 +787,9 @@
   function remoteCard(it, i) {
     const key = it.source + ":" + it.remoteId;
     const inLib = it.libraryId && libById(it.libraryId);
-    const c = h(`<div class="card" style="--i:${i % 12}" data-key="${esc(key)}">
+    const c = h(`<div class="card" style="--i:${i % 12}" data-key="${esc(key)}" tabindex="0" role="button" aria-label="${esc(it.title)}, ouvrir l'aperçu">
       <div class="thumb"></div><div class="shade"></div><div class="sheen"></div><div class="rim"></div>
+      ${personalize() ? `<div class="tacts"><button class="btn sm icon" data-act="more" title="Plus comme ça" aria-label="Plus comme ça">${icon("more")}</button><button class="btn sm icon" data-act="nope" title="Pas pour moi" aria-label="Pas pour moi">${icon("dislike")}</button></div>` : ""}
       <div class="badges">
         <span class="badge">${icon(it.type === "video" ? "film" : "image")}${esc(resLabel(it.width, it.height) || (it.type === "video" ? "Vidéo" : "Image"))}</span>
         ${inLib ? `<span class="badge ok">${icon("check")}Téléchargé</span>` : ""}
@@ -695,17 +808,49 @@
       const act = e.target.closest("[data-act]")?.dataset.act;
       if (act === "dl") return downloadRemote(it, c, false, e.target.closest("button"));
       if (act === "apply") return downloadRemote(it, c, true, e.target.closest("button"));
+      if (act === "nope") return notForMe(it, c);
+      if (act === "more") return moreLike(it);
       openLightbox(it, c);
+    });
+    // keyboard: Enter opens the preview, A applies, Delete says "not for me"
+    c.addEventListener("keydown", (e) => {
+      if (e.target !== c) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openLightbox(it, c); }
+      else if (e.key === "a" || e.key === "A") { e.preventDefault(); downloadRemote(it, c, true, $('[data-act="apply"]', c)); }
+      else if (e.key === "Delete" && personalize()) { e.preventDefault(); notForMe(it, c); }
     });
     c._it = it;
     taste.watch(c);
     return c;
   }
 
+  // "Pas pour moi": the clearest no, and the card goes away
+  function notForMe(it, card) {
+    taste.push("dislike", it); taste.flush();
+    const next = card.nextElementSibling || card.previousElementSibling;
+    card.classList.add("gone");
+    setTimeout(() => card.remove(), 380);
+    st.discover.items = st.discover.items.filter((x) => x !== it);
+    if (next && next.classList.contains("card") && card.contains(document.activeElement)) next.focus();
+    toast("Compris : moins de fonds comme celui-ci", "ok", "dislike");
+  }
+  // "Plus comme ça": a strong like, then a page of wallpapers like it, ranked for the user
+  async function moreLike(it) {
+    let q = "";
+    try { q = ((await call("tasteMoreLike", { item: taste.pack(it) })) || {}).query || ""; } catch { }
+    if (!q) q = (it.title || "").split(/\s+/).slice(0, 2).join(" ");
+    const d = st.discover;
+    d.source = personalize() ? "foryou" : "all" + d.kind;
+    d.query = q;
+    resetDiscover(); render();
+    $("#page")?.scrollTo({ top: 0, behavior: st.settings.reducedMotion ? "auto" : "smooth" });
+    toast(`Plus de fonds comme « ${it.title} »`, "ok", "more");
+  }
+
   async function downloadRemote(it, card, apply, btn) {
     const key = it.source + ":" + it.remoteId;
     if (it.libraryId && libById(it.libraryId)) {
-      if (apply) { await call("apply", { itemId: it.libraryId, monitor: st.target }); burstFrom(btn); toast(`Appliqué sur ${targetLabel()}`, "ok", "sparkles"); }
+      if (apply) { await call("apply", { itemId: it.libraryId, monitor: st.target }); burstFrom(btn); appliedToast(); }
       return;
     }
     if (st.downloads.has(key)) return;
@@ -723,7 +868,7 @@
         $('[data-act="dl"]', fresh)?.remove();
         burstFrom(apply ? $('[data-act="apply"]', fresh) : fresh);
       }
-      toast(apply ? `Appliqué sur ${targetLabel()}` : "Ajouté à ta bibliothèque", "ok", apply ? "sparkles" : "download");
+      if (apply) appliedToast(null, item.id); else toast("Ajouté à ta bibliothèque", "ok", "download");
     } catch (e) {
       toast("Téléchargement impossible : " + e.message, "err");
       const fresh = $(`.card[data-key="${CSS.escape(key)}"]`);
@@ -948,7 +1093,7 @@
           if (!libById(item.id)) st.library.unshift(item);
           updateNavCount();
           burstFrom(btn);
-          toast(apply ? `Appliqué sur ${targetLabel()}` : "Passage ajouté à ta bibliothèque", "ok", apply ? "sparkles" : "download");
+          if (apply) appliedToast(); else toast("Passage ajouté à ta bibliothèque", "ok", "download");
           m.close();
           if (st.page === "library") renderLibGrid();
         } catch (e) {
@@ -988,6 +1133,12 @@
     const search = h(`<label class="search glass" style="min-width:220px;max-width:320px">${icon("search")}<input placeholder="Filtrer…" value="${esc(st.libQuery)}"></label>`);
     $("input", search).addEventListener("input", debounce((e) => { st.libQuery = e.target.value.trim().toLowerCase(); renderLibGrid(); }, 200));
     tb.appendChild(search);
+    if (d.source !== "catalog") {
+      const n = filterCount(d);
+      const fb = h(`<button class="btn ${n ? "primary" : ""}" style="height:44px;border-radius:16px" aria-haspopup="dialog">${icon("filter")}<span>Filtres${n ? " · " + n : ""}</span></button>`);
+      fb.onclick = () => openFilters(fb, () => { resetDiscover(); render(); });
+      tb.appendChild(fb);
+    }
     tb.appendChild(h(`<div class="grow"></div>`));
     const imp = h(`<button class="btn primary">${icon("upload")}<span>Importer des fichiers</span></button>`);
     imp.onclick = () => doImport({});
@@ -1062,7 +1213,7 @@
       if (act === "apply") {
         await call("apply", { itemId: it.id, monitor: st.target });
         burstFrom(e.target.closest("button"));
-        toast(`Appliqué sur ${targetLabel()}`, "ok", "sparkles");
+        appliedToast();
         return;
       }
       openDrawer(it);
@@ -1138,7 +1289,7 @@
     title.addEventListener("change", async () => { it.title = title.value.trim() || it.title; await call("updateItem", { itemId: it.id, title: it.title }); });
     $("[data-close]", drawer).onclick = closeDrawer;
     $("[data-reset]", drawer).onclick = () => { dw.cur = Object.assign({}, DEF); pushSettings(true); renderDrawerBody(); };
-    $("[data-apply]", drawer).onclick = async (e) => { await call("apply", { itemId: it.id, monitor: st.target }); burstFrom(e.currentTarget); toast(`Appliqué sur ${targetLabel()}`, "ok", "sparkles"); };
+    $("[data-apply]", drawer).onclick = async (e) => { await call("apply", { itemId: it.id, monitor: st.target }); burstFrom(e.currentTarget); appliedToast(); };
     const del = $("[data-del]", drawer);
     if (del) del.onclick = () => {
       const m2 = modal(`<h2>Supprimer « ${esc(it.title)} » ?</h2><div class="sub">Le fichier sera effacé de ton PC. Tu pourras le retélécharger depuis Découvrir.</div><div class="foot"><button class="btn ghost" data-close>Annuler</button><button class="btn primary" data-ok style="background:linear-gradient(135deg,#f43f5e,#be123c)">${icon("trash")}<span>Supprimer</span></button></div>`);
@@ -1328,7 +1479,7 @@
       if (a === "next") await call("next", { monitor: m.id });
       if (a === "widgets") { studio.monitor = m.id; studio.itemId = m.itemId; go("widgets"); }
       if (a === "pick") { st.target = m.id; renderTargetPicker(); go("library"); }
-      if (a === "all" && it) { await call("apply", { itemId: it.id, monitor: "all" }); burstFrom(e.target.closest("button")); toast("Appliqué sur tous les écrans", "ok", "sparkles"); }
+      if (a === "all" && it) { await call("apply", { itemId: it.id, monitor: "all" }); burstFrom(e.target.closest("button")); appliedToast("tous les écrans"); }
     };
     const right = h(`<div class="panel glass" style="display:flex;flex-direction:column;gap:12px">
       <div class="section-title">Playlist sur cet écran</div>
@@ -1516,6 +1667,38 @@
       line("Pause automatique en plein écran", "Rendu stoppé et gelé (0 % GPU) quand un jeu ou une vidéo est en plein écran", toggle(S.gameMode, (v) => { S.gameMode = v; saveSettings(); })),
       line("Mettre tous les écrans en pause", "Sinon, seul l'écran du jeu est mis en pause", toggle(S.pauseAllMonitors, (v) => { S.pauseAllMonitors = v; saveSettings(); })));
 
+    const daily = card("keyboard", "Au quotidien");
+    daily.append(
+      line("Raccourcis clavier", "Partout dans Windows : Ctrl+Alt+→ fond suivant, Ctrl+Alt+Espace pause, Ctrl+Alt+F favori (fond sous la souris)", toggle(S.hotkeys !== false, (v) => { S.hotkeys = v; saveSettings(); })),
+      line("Pause sur batterie", "Sur un portable débranché, les fonds restent figés pour économiser la batterie. Ils repartent dès que tu rebranches.", toggle(S.pauseOnBattery !== false, (v) => { S.pauseOnBattery = v; saveSettings(); })));
+    const lockErr = h(`<small style="color:#fda4af;display:none"></small>`);
+    const showLockErr = (e) => { lockErr.style.display = e ? "" : "none"; lockErr.textContent = e ? "Windows a refusé de changer l'écran de verrouillage : " + e : ""; };
+    showLockErr(st.lockScreenError);
+    const lockNow = h(`<button class="btn sm">${icon("refresh")}<span>Mettre à jour</span></button>`);
+    lockNow.onclick = async () => { lockNow.disabled = true; try { const r = await call("lockScreenNow"); showLockErr(r && r.error); if (!(r && r.error)) toast("Écran de verrouillage mis à jour", "ok", "lock"); } finally { lockNow.disabled = false; } };
+    daily.append(
+      line("Écran de verrouillage assorti", "Une image du fond de ton écran principal, widgets compris, devient l'écran de verrouillage de Windows à chaque changement.", toggle(!!S.lockScreenSync, (v) => { S.lockScreenSync = v; saveSettings(); lockNow.style.display = v ? "" : "none"; })),
+      lockErr);
+    lockNow.style.display = S.lockScreenSync ? "" : "none";
+    daily.lastElementChild.previousElementSibling.appendChild(lockNow);
+
+    // wallpapers that follow the time of day
+    const sch = (S.schedule ||= { enabled: false });
+    const when = card("clock", "Selon l'heure");
+    const slots = [["morning", "Matin", "6 h", "sun"], ["day", "Journée", "10 h", "sun"], ["evening", "Soirée", "18 h", "sparkles"], ["night", "Nuit", "22 h", "moon"]];
+    const pickable = st.library;
+    const slotBox = h(`<div class="slots"></div>`);
+    for (const [k, label, at, ic] of slots) {
+      const sel = h(`<select class="input" aria-label="${label}"><option value="">Garder le précédent</option>${pickable.map((i) => `<option value="${esc(i.id)}" ${sch[k] === i.id ? "selected" : ""}>${esc(i.title)}</option>`).join("")}</select>`);
+      sel.onchange = () => { sch[k] = sel.value || null; saveSettings(); };
+      const r = h(`<div class="slot"><span class="sl">${icon(ic)}<b>${label}</b><small>dès ${at}</small></span></div>`);
+      r.appendChild(sel); slotBox.appendChild(r);
+    }
+    slotBox.classList.toggle("off", !sch.enabled);
+    when.append(
+      line("Changer de fond selon le moment de la journée", "Sur tous les écrans. Une case vide garde le fond du moment précédent.", toggle(!!sch.enabled, (v) => { sch.enabled = v; slotBox.classList.toggle("off", !v); saveSettings(); })),
+      slotBox);
+
     const sys = card("settings", "Système");
     sys.append(
       line("Lancer avec Windows", "Hikari démarre discrètement près de l'horloge", toggle(S.startWithWindows, (v) => { S.startWithWindows = v; saveSettings(); })),
@@ -1572,6 +1755,39 @@
       h(`<small style="color:var(--ink-3)">Au-delà, les fonds téléchargés les plus anciens sont effacés. Tes favoris et tes imports ne le sont jamais.</small>`),
       h(`<div></div>`));
     store.lastChild.appendChild(ob);
+    const big = h(`<div class="big-list"></div>`);
+    store.append(h(`<div class="section-title" style="margin:0">Ce qui prend le plus de place</div>`), big);
+    const drawBig = async () => {
+      let rows = [];
+      try { rows = (await call("diskUsage")) || []; } catch { }
+      big.innerHTML = "";
+      if (!rows.length) { big.appendChild(h(`<small style="color:var(--ink-3)">Aucun fond téléchargé pour l'instant.</small>`)); return; }
+      for (const r of rows.slice(0, 6)) {
+        const row = h(`<div class="u">${icon(r.type === "video" ? "film" : "image")}<span>${esc(r.title)}</span><small>${fmtBytes(r.size)}${r.inUse ? " · affiché" : r.favorite ? " · favori" : ""}</small><button class="btn sm icon ghost" title="Supprimer" aria-label="Supprimer ${esc(r.title)}" ${r.inUse ? "disabled" : ""}>${icon("trash")}</button></div>`);
+        $("button", row).onclick = async () => {
+          if (!confirm(`Supprimer « ${r.title} » de ta bibliothèque (${fmtBytes(r.size)}) ?`)) return;
+          await call("remove", { itemId: r.id });
+          st.library = st.library.filter((i) => i.id !== r.id); st.cacheBytes = Math.max(0, st.cacheBytes - r.size); updateNavCount();
+          toast("Supprimé", "ok", "trash"); drawBig();
+        };
+        big.appendChild(row);
+      }
+      const stale = rows.filter((r) => r.stale);
+      if (stale.length) {
+        const bytes = stale.reduce((a, r) => a + r.size, 0);
+        const fb = h(`<button class="btn">${icon("trash")}<span>Libérer ${fmtBytes(bytes)}</span></button>`);
+        fb.onclick = async () => {
+          if (!confirm(`Supprimer ${stale.length} fond${stale.length > 1 ? "s" : ""} pas utilisé${stale.length > 1 ? "s" : ""} depuis un mois (ni favori, ni affiché) ? ${fmtBytes(bytes)} libérés.`)) return;
+          const res = await call("freeSpace");
+          const gone = new Set(stale.map((r) => r.id));
+          st.library = st.library.filter((i) => !gone.has(i.id)); st.cacheBytes = Math.max(0, st.cacheBytes - ((res && res.bytes) || bytes)); updateNavCount();
+          toast(`${(res && res.count) || stale.length} fond(s) supprimé(s), ${fmtBytes((res && res.bytes) || bytes)} libérés`, "ok", "trash");
+          drawBig();
+        };
+        big.appendChild(line("Libérer de l'espace", `${stale.length} fond${stale.length > 1 ? "s" : ""} pas utilisé${stale.length > 1 ? "s" : ""} depuis plus d'un mois. Tes favoris et les fonds affichés sont gardés.`, fb));
+      }
+    };
+    drawBig();
 
     const cat = card("globe", "Catalogues partagés");
     const list = h(`<div class="url-list"></div>`);
@@ -1725,6 +1941,53 @@
     { sel: '.nav-item[data-page="widgets"]', t: "Ajoute des widgets", d: "Horloge, musique, météo… posés sur ton fond d'écran, là où tu veux." },
     { sel: '.nav-item[data-page="settings"]', t: "Réglages", d: "Hikari se met en pause tout seul quand tu joues. Tu peux aussi le lancer avec Windows et revoir ce guide." },
   ];
+  // ---------------- first launch: "Qu'est-ce qui te plaît ?" ----------------
+  const THEMES = [
+    { v: "anime", label: "Anime", bg: "linear-gradient(135deg,#f472b6,#7c3aed)" },
+    { v: "rain", label: "Pluie", bg: "linear-gradient(160deg,#1e3a8a,#0f172a 70%)" },
+    { v: "nature", label: "Nature", bg: "linear-gradient(135deg,#15803d,#84cc16)" },
+    { v: "cyberpunk", label: "Cyberpunk", bg: "linear-gradient(135deg,#06b6d4,#d946ef)" },
+    { v: "space", label: "Espace", bg: "radial-gradient(circle at 30% 30%,#6366f1,#020617 65%)" },
+    { v: "night city", label: "Ville la nuit", bg: "linear-gradient(180deg,#1e1b4b,#f59e0b)" },
+    { v: "ocean", label: "Océan", bg: "linear-gradient(180deg,#38bdf8,#0c4a6e)" },
+    { v: "fantasy", label: "Fantasy", bg: "linear-gradient(135deg,#a855f7,#14b8a6)" },
+    { v: "games", label: "Jeux vidéo", bg: "linear-gradient(135deg,#ef4444,#7c2d12)" },
+    { v: "minimalist", label: "Minimaliste", bg: "linear-gradient(135deg,#e5e7eb,#9ca3af)" },
+    { v: "sakura", label: "Sakura", bg: "linear-gradient(135deg,#fbcfe8,#f472b6)" },
+    { v: "mountains", label: "Montagnes", bg: "linear-gradient(180deg,#93c5fd,#334155)" },
+    { v: "cars", label: "Voitures", bg: "linear-gradient(135deg,#111827,#dc2626)" },
+    { v: "lofi", label: "Lo-fi", bg: "linear-gradient(135deg,#fb923c,#6d28d9)" },
+    { v: "sunset", label: "Coucher de soleil", bg: "linear-gradient(180deg,#f97316,#be185d)" },
+    { v: "dark", label: "Sombre", bg: "linear-gradient(135deg,#18181b,#3f3f46)" },
+  ];
+  function pickThemes(after) {
+    const chosen = new Set();
+    const m = modal(`<h2 style="display:flex;align-items:center;gap:10px">${icon("heart")}Qu'est-ce qui te plaît ?</h2>
+      <div class="sub">Choisis au moins 3 ambiances : « Pour toi » partira de là, puis apprendra de ce que tu regardes. Tout reste sur ce PC.</div>
+      <div class="themes">${THEMES.map((t) => `<button class="theme" data-v="${esc(t.v)}" aria-pressed="false" style="--bg:${t.bg}"><span>${esc(t.label)}</span><i>${icon("check")}</i></button>`).join("")}</div>
+      <div class="actions"><button class="btn ghost" data-skip>Passer</button><button class="btn primary" data-go disabled>${icon("sparkles")}<span>Choisis encore 3</span></button></div>`, true);
+    const go_ = $("[data-go]", m), lbl = $("span", go_);
+    const update = () => { const left = 3 - chosen.size; go_.disabled = left > 0; lbl.textContent = left > 0 ? `Choisis encore ${left}` : "C'est parti"; };
+    $$(".theme", m).forEach((b) => b.onclick = () => {
+      const v = b.dataset.v;
+      chosen.has(v) ? chosen.delete(v) : chosen.add(v);
+      b.classList.toggle("on", chosen.has(v)); b.setAttribute("aria-pressed", chosen.has(v));
+      update();
+    });
+    const done = () => { localStorage.setItem("hikari.themesDone", "1"); m.close(); after && after(); };
+    $("[data-skip]", m).onclick = done;
+    m.addEventListener("click", (e) => { if (e.target === m) { localStorage.setItem("hikari.themesDone", "1"); after && after(); } });
+    go_.onclick = async () => {
+      try { await call("tasteSeed", { themes: [...chosen] }); } catch { }
+      st.tasteSignals = chosen.size;
+      Object.assign(st.discover, { source: "foryou", query: "" });
+      resetDiscover();
+      if (st.page === "discover") render(); else go("discover");
+      toast("Voilà une première sélection pour toi", "ok", "heart");
+      done();
+    };
+  }
+
   function startTour() {
     $("#tour")?.remove();
     let i = 0;
@@ -1765,7 +2028,7 @@
   (async () => {
     try {
       const s = await call("getState");
-      Object.assign(st, { presets: s.presets || [], settings: s.settings, monitors: s.monitors, library: s.library, playlists: s.playlists, paused: s.paused, cacheBytes: s.cacheBytes, version: s.version, update: s.update || null });
+      Object.assign(st, { presets: s.presets || [], settings: s.settings, monitors: s.monitors, library: s.library, playlists: s.playlists, paused: s.paused, cacheBytes: s.cacheBytes, version: s.version, update: s.update || null, tasteSignals: s.tasteSignals || 0, lockScreenError: s.lockScreenError || null });
       // the language chosen in the settings also applies to the wallpaper pages (they share this storage)
       if (window.HikariI18n && s.settings && s.settings.language && s.settings.language !== HikariI18n.pref) { HikariI18n.set(s.settings.language); location.reload(); return; }
       const ju = s.update && s.update.justUpdated;
@@ -1781,6 +2044,9 @@
     requestAnimationFrame(() => document.body.classList.remove("booting"));
     setTimeout(markNav, 50);
     renderUpdate();
-    if (!localStorage.getItem("hikari.tourDone")) setTimeout(startTour, 1100);
+    // first launch: pick a few themes so "Pour toi" is right from its first page, then the short tour
+    const tour = () => { if (!localStorage.getItem("hikari.tourDone")) setTimeout(startTour, 500); };
+    if (personalize() && !st.tasteSignals && !localStorage.getItem("hikari.themesDone")) setTimeout(() => pickThemes(tour), 700);
+    else if (!localStorage.getItem("hikari.tourDone")) setTimeout(startTour, 1100);
   })();
 })();

@@ -89,6 +89,7 @@ public sealed class Taste
         "download" => 4,
         "apply" => 5,
         "favorite" => 7,
+        "more" => 6,        // "Plus comme ça"
         "unfavorite" => -4,
         "remove" => 0,      // decided in Record: removing soon after downloading is a clear "no"
         _ => 0,
@@ -119,6 +120,8 @@ public sealed class Taste
                 double before = seen.Engaged, after = before + Weight(kind, ms);
                 // removed within 3 days of downloading it: a clear "not for me"
                 if (kind == "remove") after = seen.Downloaded is { } d && DateTime.UtcNow - d < TimeSpan.FromDays(3) ? -2 : before;
+                // "Pas pour moi": the clearest no there is
+                if (kind == "dislike") after = -2.5;
                 if (kind == "download") seen.Downloaded = DateTime.UtcNow;
                 // how much a wallpaper is liked saturates: a hover says a little, a download a lot, more adds little,
                 // so one wallpaper never weighs more than one wallpaper in the profile
@@ -128,7 +131,7 @@ public sealed class Taste
                 // something liked that was never shown in Discover (an import, a library item): count it as shown too
                 if (seen.Shown == 0) { seen.Shown = 1; foreach (var (f, v) in x) { Add(_s.Shown, f, v); Add(_s.Df, f, 1); } _s.Docs += 1; }
                 foreach (var (f, v) in x) Add(_s.Liked, f, delta * v);
-                if (kind is "open" or "download" or "apply" or "favorite") _s.Signals += 1;
+                if (kind is "open" or "download" or "apply" or "favorite" or "more" or "dislike") _s.Signals += 1;
                 if (t.Via != null) { var a = ArmOf(t.Via); a.Wins = Math.Clamp(a.Wins + delta, 0, Math.Max(a.Tries, 1)); }
             }
             Prune();
@@ -149,6 +152,43 @@ public sealed class Taste
             var a = ArmOf(string.Join(' ', words));
             a.Tries += 1; a.Wins += 0.5;
             ScheduleSave();
+        }
+    }
+
+    /// <summary>How much the user told Hikari so far (0 = nothing yet: the first-launch picker is shown).</summary>
+    public double Signals { get { lock (_lock) return _s.Signals; } }
+
+    /// <summary>First launch: the themes the user picked. Each counts like a few liked wallpapers, so "Pour toi" is right from the first page.</summary>
+    public void SeedThemes(IEnumerable<string> themes)
+    {
+        if (!Enabled) return;
+        lock (_lock)
+        {
+            Decay();
+            foreach (var theme in themes.Select(t => t.Trim().ToLowerInvariant()).Where(t => t.Length > 0).Distinct())
+            {
+                foreach (var w in Words(theme).Concat(theme == "anime" ? new[] { "#anime" } : Array.Empty<string>()).Distinct())
+                { Add(_s.Liked, w, 1.6); Add(_s.Shown, w, 2); }
+                var a = ArmOf(theme);
+                a.Tries += 2; a.Wins += 1.5;
+                _s.Signals += 1;
+            }
+            ScheduleSave();
+        }
+    }
+
+    /// <summary>"Plus comme ça": the words of this wallpaper that best describe it, to search for its like.</summary>
+    public string MoreLike(Thing t)
+    {
+        lock (_lock)
+        {
+            var words = Words(t.Title).Distinct().ToList();
+            if (words.Count == 0) return "";
+            // rarer words describe a wallpaper better than common ones; liked ones first
+            var mean = MeanRate();
+            return string.Join(" ", words
+                .OrderByDescending(w => Math.Log((_s.Docs + 2) / (_s.Df.GetValueOrDefault(w) + 1)) + 2 * Math.Max(0, Pref(w, mean)))
+                .Take(2));
         }
     }
 
@@ -300,7 +340,9 @@ public sealed class Taste
         {
             Decay();
             mean = MeanRate();
-            arms = string.IsNullOrWhiteSpace(query) ? ChooseArms(kind, mean) : new List<string> { query.Trim() };
+            // a query of several words is also searched word by word: sites often have nothing for the exact phrase
+            arms = string.IsNullOrWhiteSpace(query) ? ChooseArms(kind, mean)
+                : new[] { query.Trim() }.Concat(query.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w.Length > 2)).Distinct().Take(3).ToList();
         }
 
         // the user's own search goes deeper; a personal page spreads over several themes

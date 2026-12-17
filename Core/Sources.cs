@@ -23,14 +23,15 @@ public sealed partial class Sources
     private readonly Func<AppSettings> _settings;
     public Sources(Func<AppSettings> settings) => _settings = settings;
 
-    public async Task<SearchResult> SearchAsync(string source, string query, int page, string orientation, string sort, CancellationToken ct)
+    public async Task<SearchResult> SearchAsync(string source, string query, int page, string orientation, string sort, CancellationToken ct,
+        Action<SearchResult>? part = null)
     {
         try
         {
             return source switch
             {
-                "allvideo" => await AllVideos(query, page, orientation, ct),
-                "allimage" => await AllImages(query, page, orientation, sort, ct),
+                "allvideo" => await AllVideos(query, page, orientation, ct, part),
+                "allimage" => await AllImages(query, page, orientation, sort, ct, part),
                 "livewallpapers4free" => await LiveWallpapers4Free(query, page, orientation, ct),
                 "wallpaperscom" => await WallpapersCom(query, page, orientation, ct),
                 "uhdpaper" => await UhdPaper(query, page, orientation, ct),
@@ -67,8 +68,9 @@ public sealed partial class Sources
     // ---------------- Every video source at once ----------------
     // One search across all partner sites (and Pexels/Pixabay when the user has a key), mixed one by one so each
     // site shows up near the top. A site that fails or is slow does not stop the others.
-    private async Task<SearchResult> AllVideos(string q, int page, string orientation, CancellationToken ct)
+    private async Task<SearchResult> AllVideos(string q, int page, string orientation, CancellationToken ct, Action<SearchResult>? part)
     {
+        Task<SearchResult> Safe(string name, Func<Task<SearchResult>> run) => SafePart(name, run, part);
         var s = _settings();
         var jobs = new List<Task<SearchResult>>
         {
@@ -90,14 +92,23 @@ public sealed partial class Sources
         for (int i = 0; parts.Any(p => i < p.Items.Count); i++)
             foreach (var p in parts) if (i < p.Items.Count) res.Items.Add(p.Items[i]);
         if (res.Items.Count == 0 && parts.All(p => p.Error != null)) res.Error = error;
+        res.Down = parts.SelectMany(p => p.Down).Distinct().ToList();
         return res;
+    }
+
+    /// <summary>Like Safe, and hands each site's answer over as soon as it arrives, so the page fills in while slower sites still load.</summary>
+    private static async Task<SearchResult> SafePart(string name, Func<Task<SearchResult>> run, Action<SearchResult>? part)
+    {
+        var r = await Safe(name, run);
+        if (part != null && r.Items.Count > 0) try { part(r); } catch { }
+        return r;
     }
 
     private static async Task<SearchResult> Safe(string name, Func<Task<SearchResult>> run)
     {
         try { return await run(); }
         catch (OperationCanceledException) { throw; }
-        catch (Exception e) { Paths.Log($"Search {name}: {e.Message}"); return new SearchResult { Error = e.Message }; }
+        catch (Exception e) { Paths.Log($"Search {name}: {e.Message}"); return new SearchResult { Error = e.Message, Down = { name } }; }
     }
 
     // ---------------- Wallhaven (anime) ----------------

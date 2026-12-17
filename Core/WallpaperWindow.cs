@@ -149,6 +149,19 @@ internal sealed class WallpaperWindow : Form
 
     /// <summary>Sends a message to the page. Before the page is ready nothing is sent: on "ready" the manager sends
     /// the current wallpaper again, built from the state at that moment, so nothing set in between is lost.</summary>
+    /// <summary>A picture of what this screen shows right now (wallpaper and widgets), as a JPEG file.</summary>
+    public async Task<bool> CaptureAsync(string file)
+    {
+        if (_web.CoreWebView2 == null || !_ready.Task.IsCompleted) return false;
+        try
+        {
+            using var fs = System.IO.File.Create(file);
+            await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, fs);
+            return fs.Length > 0;
+        }
+        catch (Exception e) { Paths.Log("Capture: " + e.Message); return false; }
+    }
+
     public void Post(string json)
     {
         if (_web.CoreWebView2 == null || !_ready.Task.IsCompleted) return;

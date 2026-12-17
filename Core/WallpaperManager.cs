@@ -32,6 +32,12 @@ public sealed class WallpaperManager : IDisposable
 
     private readonly Dictionary<string, WallpaperWindow> _windows = new();
     private readonly HashSet<string> _gamePaused = new();
+    private bool _batteryPaused;
+    private Hotkeys? _hotkeys;
+    /// <summary>Something happened from a keyboard shortcut, to show briefly near the clock.</summary>
+    public event Action<string>? Notice;
+    /// <summary>Why the screens are still at the moment: manual pause, a game, or the laptop on battery.</summary>
+    private bool Still(string monitorId) => ManualPause || _batteryPaused || _gamePaused.Contains(monitorId);
     private DesktopOcclusion? _occlusion;
     internal DesktopOcclusion? Occlusion => _occlusion;
     private readonly AudioAnalyzer _audio = new();
@@ -54,7 +60,7 @@ public sealed class WallpaperManager : IDisposable
         _streamTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(33) };
         _streamTimer.Tick += (_, _) => StreamTick();
         _gameTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1000) };
-        _gameTimer.Tick += async (_, _) => { CheckWorkAreas(); await GameTick(); };
+        _gameTimer.Tick += async (_, _) => { CheckWorkAreas(); await BatteryTick(); await GameTick(); };
         _rotateTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(20) };
         _rotateTimer.Tick += (_, _) => RotateTick();
 
@@ -82,6 +88,9 @@ public sealed class WallpaperManager : IDisposable
         await BuildWindowsAsync();
         _gameTimer.Start();
         _rotateTimer.Start();
+        _hotkeys = new Hotkeys(OnHotkey);
+        _hotkeys.Enable(Settings.Hotkeys);
+        ScheduleTick();
         Updater.Start();
         _occlusion = new DesktopOcclusion();
         _occlusion.Changed += ApplyHidden;
@@ -180,6 +189,7 @@ public sealed class WallpaperManager : IDisposable
         w.Post(LoadMessage(item));
         w.LastArea = AreaMessage(w);
         w.Post(w.LastArea);
+        if (Settings.LockScreenSync && Screen.PrimaryScreen?.DeviceName == monitorId) _ = SyncLockScreenAsync();
     }
 
     /// <summary>The part of the monitor the taskbar leaves free, as fractions of the screen: widgets stay inside it.
@@ -240,15 +250,42 @@ public sealed class WallpaperManager : IDisposable
                 primary = s.Primary,
                 itemId = item?.Id,
                 playlistId = a.PlaylistId,
-                paused = ManualPause || _gamePaused.Contains(s.DeviceName),
+                paused = Still(s.DeviceName),
+                battery = _batteryPaused,
                 editing = _windows.TryGetValue(s.DeviceName, out var win) && win.Editing,
             };
         }
     }
 
+    private Dictionary<string, (string? Item, string? Playlist, int Index)>? _undo;
+    public bool CanUndo => _undo != null;
+
+    /// <summary>Remembers what the screens showed, so the next "Annuler" puts it back.</summary>
+    private void KeepUndo(IEnumerable<string> monitors) =>
+        _undo = monitors.ToDictionary(m => m, m => { var a = Assignment(m); return (a.ItemId, a.PlaylistId, a.PlaylistIndex); });
+
+    /// <summary>Puts back the wallpapers shown before the last change made from the window.</summary>
+    public bool Undo()
+    {
+        if (_undo == null) return false;
+        foreach (var (m, was) in _undo)
+        {
+            var a = Assignment(m);
+            a.ItemId = was.Item != null && Library.Get(was.Item) != null ? was.Item : a.ItemId;
+            a.PlaylistId = was.Playlist; a.PlaylistIndex = was.Index;
+            _lastRotate[m] = DateTime.UtcNow;
+            if (_windows.ContainsKey(m)) LoadOn(m);
+        }
+        _undo = null;
+        SaveSettings();
+        StateChanged?.Invoke();
+        return true;
+    }
+
     public void Apply(string itemId, string monitorId)
     {
         var targets = monitorId == "all" ? Screen.AllScreens.Select(s => s.DeviceName).ToList() : new List<string> { monitorId };
+        KeepUndo(targets);
         foreach (var m in targets)
         {
             var a = Assignment(m);
@@ -264,6 +301,7 @@ public sealed class WallpaperManager : IDisposable
     public void ApplyPlaylist(string playlistId, string monitorId)
     {
         var targets = monitorId == "all" ? Screen.AllScreens.Select(s => s.DeviceName).ToList() : new List<string> { monitorId };
+        KeepUndo(targets);
         foreach (var m in targets)
         {
             var a = Assignment(m);
@@ -345,6 +383,11 @@ public sealed class WallpaperManager : IDisposable
         }
         if (startupChanged) Startup.Set(s.StartWithWindows);
         if (!s.GameMode && _gamePaused.Count > 0) { _gamePaused.Clear(); _ = ApplyPauseAsync(); }
+        _hotkeys?.Enable(s.Hotkeys);
+        if (!s.PauseOnBattery && _batteryPaused) { _batteryPaused = false; _ = ApplyPauseAsync(); }
+        if (s.LockScreenSync) _ = SyncLockScreenAsync();
+        _scheduleSlot = null; // a new schedule applies at once
+        RotateTick();
         if (Library.EnforceCache(s.CacheLimitMB)) Library.Save();
         StateChanged?.Invoke();
     }
@@ -363,6 +406,15 @@ public sealed class WallpaperManager : IDisposable
     public void SaveSettings() => Json.Save(Paths.SettingsFile, Settings);
 
     // ---------------- timers ----------------
+
+    private async Task BatteryTick()
+    {
+        // only a laptop actually unplugged: a desktop reports Online or Unknown
+        bool on = Settings.PauseOnBattery && SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
+        if (on == _batteryPaused) return;
+        _batteryPaused = on;
+        await ApplyPauseAsync();
+    }
 
     private async Task GameTick()
     {
@@ -391,18 +443,82 @@ public sealed class WallpaperManager : IDisposable
     private async Task ApplyPauseAsync()
     {
         foreach (var (id, w) in _windows)
-            await w.SetPausedAsync(ManualPause || _gamePaused.Contains(id));
+            await w.SetPausedAsync(Still(id));
         UpdateStreaming();
+        StateChanged?.Invoke();
+    }
+
+    private string? _scheduleSlot;
+    private DateTime _lockSynced;
+    public string? LockScreenError { get; private set; }
+
+    /// <summary>Puts a picture of the main screen on the Windows lock screen, a few seconds after the wallpaper changed.</summary>
+    public async Task SyncLockScreenAsync()
+    {
+        if (!Settings.LockScreenSync) return;
+        var stamp = _lockSynced = DateTime.UtcNow;
+        await Task.Delay(4000); // let the new wallpaper fade in
+        if (stamp != _lockSynced || !Settings.LockScreenSync) return;
+        var main = Screen.PrimaryScreen?.DeviceName;
+        if (main == null || !_windows.TryGetValue(main, out var w) || w.IsPausedSurface) return;
+        // the lock screen keeps the file it was given: alternate between two names so Windows sees a new picture
+        var file = System.IO.Path.Combine(Paths.Local, $"lockscreen-{(DateTime.UtcNow.Ticks / 10_000_000) % 2}.jpg");
+        if (!await w.CaptureAsync(file)) return;
+        try
+        {
+            var sf = await Windows.Storage.StorageFile.GetFileFromPathAsync(file);
+            await Windows.System.UserProfile.LockScreen.SetImageFileAsync(sf);
+            LockScreenError = null;
+        }
+        catch (Exception e)
+        {
+            LockScreenError = e.Message;
+            Paths.Log("Lock screen: " + e.Message);
+        }
+    }
+
+    /// <summary>The wallpaper the schedule wants now, and which part of the day it is.</summary>
+    private (string Slot, string? Item) ScheduleNow()
+    {
+        var s = Settings.Schedule; int h = DateTime.Now.Hour;
+        var order = new (string Slot, string? Item, int From)[] { ("morning", s.Morning, 6), ("day", s.Day, 10), ("evening", s.Evening, 18), ("night", s.Night, 22) };
+        int cur = h >= 22 || h < 6 ? 3 : h >= 18 ? 2 : h >= 10 ? 1 : 0;
+        // an empty slot keeps the wallpaper of the slot before it
+        for (int k = 0; k < 4; k++)
+        {
+            var o = order[(cur - k + 4) % 4];
+            if (!string.IsNullOrEmpty(o.Item) && Library.Get(o.Item) != null) return (order[cur].Slot, o.Item);
+        }
+        return (order[cur].Slot, null);
+    }
+
+    private void ScheduleTick()
+    {
+        if (!Settings.Schedule.Enabled) { _scheduleSlot = null; return; }
+        var (slot, item) = ScheduleNow();
+        if (slot == _scheduleSlot || item == null) return;
+        _scheduleSlot = slot;
+        bool changed = false;
+        foreach (var s in Screen.AllScreens)
+        {
+            var a = Assignment(s.DeviceName);
+            if (a.ItemId == item && a.PlaylistId == null) continue;
+            a.ItemId = item; a.PlaylistId = null; changed = true;
+            LoadOn(s.DeviceName);
+        }
+        if (!changed) return;
+        SaveSettings();
         StateChanged?.Invoke();
     }
 
     private void RotateTick()
     {
+        ScheduleTick();
         var now = DateTime.UtcNow;
         foreach (var (m, a) in Settings.Monitors.ToList())
         {
             if (a.PlaylistId == null || !_windows.ContainsKey(m)) continue;
-            if (ManualPause || _gamePaused.Contains(m)) continue;
+            if (Still(m)) continue;
             var p = Library.Playlists.FirstOrDefault(x => x.Id == a.PlaylistId);
             if (p == null || p.ItemIds.Count < 2 || p.IntervalMinutes <= 0) continue;
             if (!_lastRotate.TryGetValue(m, out var last)) { _lastRotate[m] = now; continue; }
@@ -505,6 +621,29 @@ public sealed class WallpaperManager : IDisposable
             return null;
         }
         return await Widgets.HandleAsync(cmd, args, w, w, null);
+    }
+
+    private void OnHotkey(string what)
+    {
+        var under = Screen.FromPoint(Cursor.Position).DeviceName;
+        switch (what)
+        {
+            case "next": KeepUndo(_windows.Keys); Next(); break;
+            case "pause":
+                SetManualPause(!ManualPause);
+                StateChanged?.Invoke();
+                Notice?.Invoke(ManualPause ? Lang.T("Fonds en pause", "Wallpapers paused") : Lang.T("Fonds relancés", "Wallpapers resumed"));
+                break;
+            case "fav":
+            {
+                var item = _windows.TryGetValue(under, out var w) && w.CurrentItemId != null ? Library.Get(w.CurrentItemId) : null;
+                if (item == null) return;
+                HikariAction(under, "fav");
+                StateChanged?.Invoke();
+                Notice?.Invoke(item.Favorite ? Lang.T($"« {item.Title} » ajouté aux favoris", $"\"{item.Title}\" added to favourites") : Lang.T($"« {item.Title} » retiré des favoris", $"\"{item.Title}\" removed from favourites"));
+                break;
+            }
+        }
     }
 
     /// <summary>Buttons of the "Hikari" widget.</summary>
@@ -615,6 +754,7 @@ public sealed class WallpaperManager : IDisposable
     public void Dispose()
     {
         _streamTimer.Stop(); _gameTimer.Stop(); _rotateTimer.Stop();
+        _hotkeys?.Dispose();
         _audio.Dispose();
         _hook.Dispose();
         Widgets.Data.Dispose();

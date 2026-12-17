@@ -1427,7 +1427,22 @@ hikari.on("media", (m) => {
   // presets shipped with Hikari
   // ======================================================================
   const w = (type, x, y, scale, p = {}, s = {}, extra = {}) => ({ id: uid(), type, x, y, scale, rot: 0, anchor: extra.anchor || "c", p: Object.assign({}, T[type].defaults, p), s, ...extra });
+  // kits: widgets already grouped, so they move and pulse together
+  const kit = (id, name, gm) => ({ g: id, gn: name, gm: Object.assign({ anim: "none", animSpeed: 1, beat: 0, parallax: 0, follow: true }, gm) });
   HW.BUILTIN_PRESETS = () => [
+    { id: "k-spotify", name: "Kit · Lecteur Spotify", builtin: true, kit: true, widgets: [
+      w("nowplaying", 0.5, 0.3, 1.25, { variant: "vinyl", controls: true }, { accentAuto: "cover" }, kit("k-spotify", "Lecteur Spotify", { beat: 0.35 })),
+      w("lyrics", 0.5, 0.58, 1, { variant: "karaoke", lines: 3, width: 34 }, { weight: 700, size: 1.3, accentAuto: "cover" }, kit("k-spotify", "Lecteur Spotify", { beat: 0.35 })),
+      w("controls", 0.5, 0.75, 1.1, { variant: "glass" }, { accentAuto: "cover" }, kit("k-spotify", "Lecteur Spotify", { beat: 0.35 }))] },
+    { id: "k-zen", name: "Kit · Bureau zen", builtin: true, kit: true, widgets: [
+      w("clock", 0.07, 0.2, 3.6, { variant: "minimal" }, { weight: 200, align: "left" }, { anchor: "l", ...kit("k-zen", "Bureau zen", { anim: "float", animSpeed: 0.5 }) }),
+      w("date", 0.075, 0.3, 1.3, { variant: "line" }, { weight: 400, align: "left" }, { anchor: "l", ...kit("k-zen", "Bureau zen", { anim: "float", animSpeed: 0.5 }) }),
+      w("weather", 0.075, 0.4, 1, { variant: "minimal" }, { align: "left" }, { anchor: "l", ...kit("k-zen", "Bureau zen", { anim: "float", animSpeed: 0.5 }) }),
+      w("quote", 0.075, 0.52, 1, { variant: "elegant" }, { font: "Cormorant Garamond", italic: true, weight: 600, align: "left" }, { anchor: "l", ...kit("k-zen", "Bureau zen", { anim: "float", animSpeed: 0.5 }) })] },
+    { id: "k-gamer", name: "Kit · Gamer", builtin: true, kit: true, widgets: [
+      w("sysmon", 0.03, 0.06, 1.05, { variant: "hud" }, { font: "Share Tech Mono", weight: 400, bg: "hud", bgAlpha: 0.25, color: "#a5f3fc", accent: "#22d3ee", align: "left", size: 0.85 }, { anchor: "tl", ...kit("k-gamer", "Gamer", { parallax: 0.4 }) }),
+      w("stat", 0.03, 0.36, 1.1, { variant: "spark", metric: "netDown" }, { ...GLASS, font: "Share Tech Mono" }, { anchor: "tl", ...kit("k-gamer", "Gamer", { parallax: 0.4 }) }),
+      w("visualizer", 0.5, 0.995, 1, { variant: "mirror", w: 60, h: 5, count: 96 }, { opacity: 0.55, accent: "#22d3ee" }, { anchor: "b" })] },
     { id: "b-minimal", name: "Minimal", builtin: true, widgets: [w("clock", 0.08, 0.16, 4.2, { variant: "minimal" }, { weight: 200, align: "left" }, { anchor: "l" }), w("date", 0.085, 0.27, 1.4, { variant: "line" }, { weight: 400, color: "#e9e4ff", align: "left" }, { anchor: "l" })] },
     { id: "b-lofi", name: "Lo-fi chill", builtin: true, widgets: [w("nowplaying", 0.04, 0.9, 1.1, { variant: "card" }, { ...GLASS, accentAuto: "cover", align: "left" }, { anchor: "bl" }), w("lyrics", 0.5, 0.55, 1.2, { variant: "karaoke", lines: 5 }, { weight: 700, accentAuto: "cover", size: 1.4 }), w("visualizer", 0.5, 0.995, 1, { variant: "mirror", w: 60, h: 5, count: 96 }, { opacity: 0.55, accentAuto: "cover" }, { anchor: "b" }), w("weather", 0.96, 0.08, 1, { variant: "minimal" }, {}, { anchor: "tr" }), w("clock", 0.96, 0.16, 2.2, { variant: "minimal" }, { weight: 300 }, { anchor: "tr" })] },
     { id: "b-karaoke", name: "Karaoké", builtin: true, widgets: [w("lyrics", 0.5, 0.5, 1.4, { variant: "fill", width: 40 }, { font: "Syne", weight: 800, size: 1.6, accentAuto: "cover", glow: 0.35 }), w("nowplaying", 0.5, 0.06, 1, { variant: "pill" }, { bg: "solid", bgColor: "#000000", bgAlpha: 0.75, radius: 3, pad: 0.45, accentAuto: "cover" }, { anchor: "t" }), w("visualizer", 0.5, 0.82, 1, { variant: "ring", w: 14, h: 14, count: 64 }, { opacity: 0.8, accentAuto: "cover" })] },

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -82,6 +82,42 @@ public sealed class WidgetService
                 else Presets.Insert(0, p);
                 SavePresets();
                 return PresetsJson();
+            }
+
+            case "wExport":
+            {
+                // a layout saved as a small file, to send to a friend
+                var name = Str(a, "name", "Mise en page");
+                using var dlg = new System.Windows.Forms.SaveFileDialog
+                {
+                    Title = Lang.T("Partager la mise en page", "Share the layout"),
+                    Filter = Lang.T("Mise en page Hikari", "Hikari layout") + "|*.hikari-widgets",
+                    FileName = string.Concat(name.Split(System.IO.Path.GetInvalidFileNameChars())) + ".hikari-widgets",
+                };
+                if (dlg.ShowDialog(owner) != DialogResult.OK) return new { saved = false };
+                var doc = new JsonObject { ["hikariLayout"] = 1, ["name"] = name, ["widgets"] = Arr(a, "widgets") };
+                System.IO.File.WriteAllText(dlg.FileName, doc.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                return new { saved = true, file = System.IO.Path.GetFileName(dlg.FileName) };
+            }
+
+            case "wImport":
+            {
+                using var dlg = new System.Windows.Forms.OpenFileDialog
+                {
+                    Title = Lang.T("Importer une mise en page", "Import a layout"),
+                    Filter = Lang.T("Mise en page Hikari", "Hikari layout") + "|*.hikari-widgets;*.json",
+                };
+                if (dlg.ShowDialog(owner) != DialogResult.OK) return null;
+                var info = new System.IO.FileInfo(dlg.FileName);
+                if (info.Length > 2_000_000) throw new InvalidOperationException(Lang.T("Ce fichier est trop gros pour une mise en page.", "This file is too big for a layout."));
+                JsonNode? root;
+                try { root = JsonNode.Parse(System.IO.File.ReadAllText(dlg.FileName)); }
+                catch { throw new InvalidOperationException(Lang.T("Ce fichier n'est pas une mise en page Hikari.", "This is not a Hikari layout.")); }
+                var arr = root is JsonArray ra ? ra : root?["widgets"] as JsonArray;
+                if (arr == null || arr.Count == 0 || arr.Count > 300 || arr.Any(x => x is not JsonObject o || o["type"] is not JsonValue))
+                    throw new InvalidOperationException(Lang.T("Ce fichier n'est pas une mise en page Hikari.", "This is not a Hikari layout."));
+                var nm = root is JsonObject ro && ro["name"] is JsonValue nv ? nv.ToString() : System.IO.Path.GetFileNameWithoutExtension(dlg.FileName);
+                return new { name = nm, widgets = arr.DeepClone() };
             }
 
             case "wPresetDelete":

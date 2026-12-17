@@ -83,6 +83,14 @@ public sealed class AppSettings
     public bool AnimeNsfwFilter { get; set; } = true;
     /// <summary>"Pour toi": learn from what the user looks at, downloads and keeps (stays on this PC).</summary>
     public bool Personalize { get; set; } = true;
+    /// <summary>Ctrl+Alt+→ next wallpaper, Ctrl+Alt+Space pause, Ctrl+Alt+F favourite, from anywhere in Windows.</summary>
+    public bool Hotkeys { get; set; } = true;
+    /// <summary>Stop animating while a laptop runs on battery.</summary>
+    public bool PauseOnBattery { get; set; } = true;
+    /// <summary>Use a still of the current wallpaper as the Windows lock screen.</summary>
+    public bool LockScreenSync { get; set; }
+    /// <summary>Wallpapers that change with the time of day, on every screen.</summary>
+    public DaySchedule Schedule { get; set; } = new();
     /// <summary>auto (language of Windows) | fr | en</summary>
     public string Language { get; set; } = "auto";
     public List<string> CatalogUrls { get; set; } = new();
@@ -116,4 +124,16 @@ public sealed class SearchResult
     public List<RemoteItem> Items { get; set; } = new();
     public bool HasMore { get; set; }
     public string? Error { get; set; }
+    /// <summary>Sites that did not answer this time (the others still give results).</summary>
+    public List<string> Down { get; set; } = new();
+}
+
+/// <summary>One wallpaper for the morning (6 h), the day (10 h), the evening (18 h) and the night (22 h). Empty slot = keep the previous one.</summary>
+public sealed class DaySchedule
+{
+    public bool Enabled { get; set; }
+    public string? Morning { get; set; }
+    public string? Day { get; set; }
+    public string? Evening { get; set; }
+    public string? Night { get; set; }
 }

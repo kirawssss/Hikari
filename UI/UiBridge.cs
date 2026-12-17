@@ -135,6 +135,12 @@ internal sealed class UiBridge : IDisposable
         try { _core.PostWebMessageAsJson(Json.Serialize(new { t = "reply", id, ok, data, error })); } catch { }
     }
 
+    private List<object> Shape(IEnumerable<RemoteItem> items) => items.Select(r => (object)new
+    {
+        r.Source, r.RemoteId, r.Title, r.Type, r.Thumb, r.Preview, r.Url, r.Width, r.Height, r.Author, r.Page, r.Via,
+        libraryId = _mgr.Library.FindRemote(r.Source, r.RemoteId)?.Id,
+    }).ToList();
+
     private static Taste.Thing ThingOf(WallpaperItem i) => new(i.Source, i.RemoteId ?? i.Id, i.Title, i.Type, i.Width, i.Height);
 
     private static string Str(JsonElement a, string name, string def = "") =>
@@ -162,6 +168,9 @@ internal sealed class UiBridge : IDisposable
                     cacheBytes = lib.CacheBytes,
                     version = Updater.CurrentVersion,
                     update = _mgr.Updater.Snapshot(),
+                    canUndo = _mgr.CanUndo,
+                    lockScreenError = _mgr.LockScreenError,
+                    tasteSignals = Taste.Shared.Signals,
                 };
 
             case "updCheck":
@@ -192,21 +201,33 @@ internal sealed class UiBridge : IDisposable
                     // "Pour toi": themes chosen from the user's taste, searched on every site of this kind, then ranked
                     var kind = Str(a, "kind", "video") == "image" ? "image" : "video";
                     Taste.Shared.SeedFrom(lib.All);
+                    var down = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>();
                     var (picks, more) = await Taste.Shared.RecommendAsync(kind, orientation, page, query,
-                        (q, p) => _sources.SearchEverySiteAsync(kind, q, p, orientation, TimeSpan.FromSeconds(5), token),
+                        async (q, p) =>
+                        {
+                            var r = await _sources.SearchEverySiteAsync(kind, q, p, orientation, TimeSpan.FromSeconds(5), token);
+                            foreach (var d in r.Down) down[d] = 0;
+                            return r.Items;
+                        },
                         r => lib.FindRemote(r.Source, r.RemoteId) != null);
                     foreach (var p in picks) p.Item.Via = p.Via;
-                    res = new SearchResult { Items = picks.Select(p => p.Item).ToList(), HasMore = more };
+                    res = new SearchResult { Items = picks.Select(p => p.Item).ToList(), HasMore = more, Down = down.Keys.ToList() };
                 }
-                else res = await _sources.SearchAsync(source, query, page, orientation, Str(a, "sort", "top"), token);
+                else
+                {
+                    // the page fills in site by site: each answer is shown at once, the slowest site no longer holds the others back
+                    var stream = Int(a, "stream", 0);
+                    Action<SearchResult>? part = stream == 0 ? null : r =>
+                    {
+                        var items = Shape(r.Items);
+                        _window.Dispatcher.InvokeAsync(() => { if (!token.IsCancellationRequested) Emit("searchPart", new { stream, items }); });
+                    };
+                    res = await _sources.SearchAsync(source, query, page, orientation, Str(a, "sort", "top"), token, part);
+                }
                 return new
                 {
-                    items = res.Items.Select(r => new
-                    {
-                        r.Source, r.RemoteId, r.Title, r.Type, r.Thumb, r.Preview, r.Url, r.Width, r.Height, r.Author, r.Page, r.Via,
-                        libraryId = lib.FindRemote(r.Source, r.RemoteId)?.Id,
-                    }).ToList(),
-                    res.HasMore, res.Error,
+                    items = Shape(res.Items),
+                    res.HasMore, res.Error, res.Down,
                 };
             }
 
@@ -292,10 +313,59 @@ internal sealed class UiBridge : IDisposable
                             Str(ev, "query") is { Length: > 0 } q ? q : null, Str(it, "via") is { Length: > 0 } via ? via : null);
                         double ms = ev.TryGetProperty("ms", out var mv) && mv.ValueKind == JsonValueKind.Number ? mv.GetDouble() : 0;
                         var kind = Str(ev, "kind");
-                        if (kind is "impression" or "dwell" or "open" or "look") Taste.Shared.Record(kind, thing, ms);
+                        if (kind is "impression" or "dwell" or "open" or "look" or "dislike") Taste.Shared.Record(kind, thing, ms);
                     }
                 return null;
             }
+
+            case "tasteSeed":
+                // first launch: the themes the user picked
+                if (a.TryGetProperty("themes", out var th) && th.ValueKind == JsonValueKind.Array)
+                    Taste.Shared.SeedThemes(th.EnumerateArray().Select(x => x.GetString() ?? "").Take(12));
+                return null;
+
+            case "tasteMoreLike":
+            {
+                // "Plus comme ça": a strong like, and the words to search for its like
+                var it = a.GetProperty("item");
+                var thing = new Taste.Thing(Str(it, "source"), Str(it, "remoteId"), Str(it, "title"), Str(it, "type", "video"),
+                    it.TryGetProperty("width", out var mw) && mw.ValueKind == JsonValueKind.Number ? mw.GetInt32() : 0,
+                    it.TryGetProperty("height", out var mh) && mh.ValueKind == JsonValueKind.Number ? mh.GetInt32() : 0,
+                    null, Str(it, "via") is { Length: > 0 } v ? v : null);
+                Taste.Shared.Record("more", thing);
+                return new { query = Taste.Shared.MoreLike(thing) };
+            }
+
+            case "undo":
+                return _mgr.Undo();
+
+            case "diskUsage":
+            {
+                var used = _mgr.InUse();
+                return lib.All.Where(i => i.Source != "builtin" && i.SizeBytes > 0).OrderByDescending(i => i.SizeBytes).Select(i => new
+                {
+                    id = i.Id, title = i.Title, size = i.SizeBytes, i.Favorite, i.LastUsed, i.Type,
+                    inUse = used.Contains(i.Id),
+                    // what "Libérer de l'espace" would remove: not a favourite, not shown, unused for a month
+                    stale = !i.Favorite && !used.Contains(i.Id) && DateTime.UtcNow - i.LastUsed > TimeSpan.FromDays(30),
+                }).ToList();
+            }
+
+            case "freeSpace":
+            {
+                var used = _mgr.InUse();
+                long freed = 0; int n = 0;
+                foreach (var i in lib.All.Where(i => i.Source != "builtin" && !i.Favorite && !used.Contains(i.Id) && DateTime.UtcNow - i.LastUsed > TimeSpan.FromDays(30)).ToList())
+                {
+                    freed += i.SizeBytes;
+                    if (lib.Remove(i.Id)) { _mgr.OnItemRemoved(i.Id); n++; }
+                }
+                return new { count = n, bytes = freed };
+            }
+
+            case "lockScreenNow":
+                await _mgr.SyncLockScreenAsync();
+                return new { error = _mgr.LockScreenError };
 
             case "tasteForget":
                 Taste.Shared.Forget();

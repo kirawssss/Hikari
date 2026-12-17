@@ -19,8 +19,9 @@ public sealed partial class Sources
     private const int PageSize = 24;
 
     // ---------------- every image source at once ----------------
-    private async Task<SearchResult> AllImages(string q, int page, string orientation, string sort, CancellationToken ct)
+    private async Task<SearchResult> AllImages(string q, int page, string orientation, string sort, CancellationToken ct, Action<SearchResult>? part)
     {
+        Task<SearchResult> Safe(string name, Func<Task<SearchResult>> run) => SafePart(name, run, part);
         var parts = await Task.WhenAll(
             Safe("wallhaven", () => Wallhaven(q, page, orientation, sort, "110", ct)),
             Safe("uhdpaper", () => UhdPaper(q, page, orientation, ct)),
@@ -35,7 +36,7 @@ public sealed partial class Sources
     /// "Pour toi": one theme on every site of a kind, each site given <paramref name="perSite"/> to answer. A slow site
     /// is left out of this page rather than holding it back.
     /// </summary>
-    public async Task<List<RemoteItem>> SearchEverySiteAsync(string kind, string q, int page, string orientation, TimeSpan perSite, CancellationToken ct)
+    public async Task<SearchResult> SearchEverySiteAsync(string kind, string q, int page, string orientation, TimeSpan perSite, CancellationToken ct)
     {
         var s = _settings();
         var sites = new List<(string Name, Func<CancellationToken, Task<SearchResult>> Run)>();
@@ -63,11 +64,11 @@ public sealed partial class Sources
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(perSite);
             try { return await site.Run(cts.Token); }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new SearchResult(); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new SearchResult { Down = { site.Name } }; }
             catch (OperationCanceledException) { throw; }
-            catch (Exception e) { Paths.Log($"Search {site.Name}: {e.Message}"); return new SearchResult(); }
+            catch (Exception e) { Paths.Log($"Search {site.Name}: {e.Message}"); return new SearchResult { Down = { site.Name } }; }
         }));
-        return Mix(parts, "").Items;
+        return Mix(parts, "");
     }
 
     private static string Clean(string s) => WebUtility.HtmlDecode(s ?? "").Trim();
