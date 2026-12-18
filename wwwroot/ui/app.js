@@ -608,18 +608,6 @@
     { v: "allvideo", kind: "video", label: "Tous les sites", icon: "search", desc: "Tous les fonds animés en une seule recherche." },
     { v: "wallgeneral", kind: "image", label: "Fonds d'écran", icon: "image", desc: "Paysages, villes, espace, nature, art numérique, minimalisme : des centaines de milliers de fonds en haute définition, animés par Hikari." },
     { v: "wallhaven", kind: "image", label: "Anime", icon: "sparkles", desc: "Des centaines de milliers d'illustrations anime et manga, animées par Hikari : parallaxe, pétales de sakura, pluie, lucioles…" },
-    { v: "motionbgs", kind: "video", label: "MotionBGs", icon: "sparkles", desc: "Des milliers de fonds animés en 4K : anime, jeux, villes la nuit, nature, cyberpunk… Sans compte ni clé." },
-    { v: "moewalls", kind: "video", label: "MoeWalls", icon: "sparkles", desc: "Fonds animés anime et jeux vidéo, souvent en 4K. Sans compte ni clé." },
-    { v: "desktophut", kind: "video", label: "DesktopHut", icon: "sparkles", desc: "Fonds animés de tous les genres : jeux, anime, nature, voitures, espace… Sans compte ni clé." },
-    { v: "wallpaperwaifu", kind: "video", label: "Wallpaper Waifu", icon: "sparkles", desc: "Fonds animés anime, fantasy et jeux. Sans compte ni clé." },
-    { v: "livewallpapers4free", kind: "video", label: "LiveWallpapers4Free", icon: "sparkles", desc: "Plus de 4 000 fonds animés jusqu'en 4K : anime, jeux, nature, films… Sans compte ni clé." },
-    { v: "uhdpaper", kind: "image", label: "UHDPaper", icon: "image", desc: "Fonds 4K et versions téléphone : anime, jeux, science-fiction, paysages. Animés par Hikari." },
-    { v: "wallpaperscraft", kind: "image", label: "WallpapersCraft", icon: "image", desc: "Des centaines de milliers de fonds de tous les genres, recadrés à la taille de ton écran. Animés par Hikari." },
-    { v: "wallpapercave", kind: "image", label: "WallpaperCave", icon: "image", desc: "Des albums entiers par thème : cherche un mot, Hikari ouvre les meilleurs albums. Animés par Hikari." },
-    { v: "desktopnexus", kind: "image", label: "Desktop Nexus", icon: "image", desc: "Une très grande communauté de fonds d'écran, dans toutes les catégories. Animés par Hikari." },
-    { v: "wallpaperscom", kind: "image", label: "Wallpapers.com", icon: "image", desc: "Un immense catalogue de fonds par thème, pour ordinateur et téléphone. Animés par Hikari." },
-    { v: "pexels", kind: "video", label: "Pexels", icon: "film", desc: "Vidéos HD et 4K libres de droits : nature, villes, néons, espace, abstrait." },
-    { v: "pixabay", kind: "video", label: "Pixabay", icon: "film", desc: "Encore des milliers de vidéos libres de droits, idéales en boucle." },
     { v: "catalog", kind: "both", label: "Mon catalogue", icon: "link", desc: "Tes propres liens et les catalogues partagés que tu as ajoutés dans les réglages." },
   ];
   // Display names of the partner sites (used when one of them does not answer).
