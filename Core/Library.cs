@@ -148,14 +148,9 @@ public sealed class Library
                     File.Copy(path, Path.Combine(Paths.Items, name), true);
                     it.LocalPath = "items/" + name;
                     it.SizeBytes = new FileInfo(path).Length;
-                    if (type == "image")
-                    {
-                        it.Thumb = it.LocalPath;
-                        it.Settings["kenburns"] = true;
-                        it.Settings["parallax"] = 0.25;
-                    }
-                    // videos follow the mouse too, from the start (can be turned off in the wallpaper's settings)
-                    else if (type == "video") it.Settings["parallax"] = 0.25;
+                    if (type == "image") it.Thumb = it.LocalPath;
+                    // photos and videos come alive the same way: slow camera drift + follows the mouse
+                    if (type is "image" or "video") PhotoMotion(it);
                 }
                 added.Add(it);
             }
@@ -163,6 +158,14 @@ public sealed class Library
         }
         if (added.Count > 0) { lock (_lock) _items.AddRange(added); Save(); }
         return added;
+    }
+
+    /// <summary>The motion every new photo and video gets: a slow camera drift and a depth that follows the mouse.
+    /// Both can be turned off in the wallpaper's settings.</summary>
+    private static void PhotoMotion(WallpaperItem it)
+    {
+        it.Settings["kenburns"] = true;
+        it.Settings["parallax"] = 0.3;
     }
 
     private static void CopyDirectory(string src, string dest, long maxBytes = long.MaxValue)
@@ -242,14 +245,12 @@ public sealed class Library
         }
         item.LocalPath = "items/" + name;
 
+        if (r.Type is "image" or "video") PhotoMotion(item);
         if (r.Type == "image")
         {
             item.Thumb = item.LocalPath;
-            item.Settings["kenburns"] = true;
-            item.Settings["parallax"] = 0.3;
             if (r.Source == "wallhaven") { item.Settings["effect"] = "sakura"; item.Settings["effectDensity"] = 0.45; }
         }
-        if (r.Type == "video") item.Settings["parallax"] = 0.25;
         else if (!string.IsNullOrEmpty(r.Thumb))
         {
             try
@@ -285,7 +286,7 @@ public sealed class Library
         item.LocalPath = "items/" + Path.GetFileName(file);
         item.SizeBytes = new FileInfo(file).Length;
         item.Settings["volume"] = 0;
-        item.Settings["parallax"] = 0.25;
+        PhotoMotion(item);
         if (!string.IsNullOrEmpty(info.Thumbnail))
         {
             try
