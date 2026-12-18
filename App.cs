@@ -27,6 +27,9 @@ public sealed class App : Application
     {
         Forms.Application.EnableVisualStyles();
         Forms.Application.SetHighDpiMode(Forms.HighDpiMode.PerMonitorV2);
+        // WPF only draws a plain frame around the web view (which renders in its own GPU process):
+        // without this it would load the graphics driver into Hikari for nothing (~100 MB with NVIDIA).
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         var app = new App();
         app.Run();
     }
