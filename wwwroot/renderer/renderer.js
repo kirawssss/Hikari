@@ -397,8 +397,9 @@
   // ---------- motion measurement (diagnostics): while the mouse moves, every 3 s, tell the host
   // how often the wallpaper was really drawn, how big each step was, and how the video kept up ----------
   const perf = { msgs: 0, moved: 0, frames: 0, maxGap: 0, last: 0, maxStep: 0, sumStep: 0, ptx: 0, pty: 0, vf: 0, t0: 0, drop0: 0, tot0: 0 };
+  const PERF = params.has("perf");   // only when asked for: it writes to the log every 3 s while the mouse moves
   function perfFrame(now, tx, ty) {
-    if (now - perf.moved > 500) { perf.t0 = 0; return; }   // only while the mouse is moving
+    if (!PERF || now - perf.moved > 500) { perf.t0 = 0; return; }   // only while the mouse is moving
     const v = layer && layer.video;
     if (!perf.t0) {
       Object.assign(perf, { t0: now, last: now, frames: 0, maxGap: 0, maxStep: 0, sumStep: 0, msgs: 0, vf: 0, ptx: tx, pty: ty });
