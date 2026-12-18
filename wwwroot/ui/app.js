@@ -604,8 +604,8 @@
   // ======================================================================
   const SOURCES = [
     { v: "foryou", kind: "both", label: "Pour toi", icon: "heart", desc: "Choisis pour toi d'après ce que tu regardes, ouvres, télécharges et gardes. Plus tu explores, plus c'est juste. Tout reste sur ton PC." },
-    { v: "allimage", kind: "image", label: "Tous les sites", icon: "search", desc: "Tous les fonds d'écran en une seule recherche : wallhaven, UHDPaper, WallpapersCraft, WallpaperCave, Desktop Nexus, Wallpapers.com." },
-    { v: "allvideo", kind: "video", label: "Tous les sites", icon: "search", desc: "Tous les fonds animés en une seule recherche : MotionBGs, MoeWalls, DesktopHut, Wallpaper Waifu, LiveWallpapers4Free (et Pexels, Pixabay si tu as une clé)." },
+    { v: "allimage", kind: "image", label: "Tous les sites", icon: "search", desc: "Tous les fonds d'écran en une seule recherche." },
+    { v: "allvideo", kind: "video", label: "Tous les sites", icon: "search", desc: "Tous les fonds animés en une seule recherche." },
     { v: "wallgeneral", kind: "image", label: "Fonds d'écran", icon: "image", desc: "Paysages, villes, espace, nature, art numérique, minimalisme : des centaines de milliers de fonds en haute définition, animés par Hikari." },
     { v: "wallhaven", kind: "image", label: "Anime", icon: "sparkles", desc: "Des centaines de milliers d'illustrations anime et manga, animées par Hikari : parallaxe, pétales de sakura, pluie, lucioles…" },
     { v: "motionbgs", kind: "video", label: "MotionBGs", icon: "sparkles", desc: "Des milliers de fonds animés en 4K : anime, jeux, villes la nuit, nature, cyberpunk… Sans compte ni clé." },
@@ -622,7 +622,7 @@
     { v: "pixabay", kind: "video", label: "Pixabay", icon: "film", desc: "Encore des milliers de vidéos libres de droits, idéales en boucle." },
     { v: "catalog", kind: "both", label: "Mon catalogue", icon: "link", desc: "Tes propres liens et les catalogues partagés que tu as ajoutés dans les réglages." },
   ];
-  // Partner sites that allowed Hikari to show their wallpapers, on the condition that each one is credited below it.
+  // Display names of the partner sites (used when one of them does not answer).
   const CREDIT = {
     motionbgs: "MotionBGs", moewalls: "MoeWalls", desktophut: "DesktopHut", wallpaperwaifu: "Wallpaper Waifu", livewallpapers4free: "LiveWallpapers4Free",
     uhdpaper: "UHDPaper", wallpaperscraft: "WallpapersCraft", wallpapercave: "WallpaperCave", desktopnexus: "Desktop Nexus", wallpaperscom: "Wallpapers.com",
@@ -879,7 +879,7 @@
     $(".down-note", box)?.remove();
     if (!down.length) return;
     const names = down.map((s) => CREDIT[s] || (SOURCES.find((x) => x.v === s) || {}).label || s);
-    const note = h(`<div class="down-note">${icon("globe")}<span>${esc(names.join(", "))} ${names.length > 1 ? "ne répondent" : "ne répond"} pas en ce moment : les autres sites sont affichés.</span></div>`);
+    const note = h(`<div class="down-note">${icon("globe")}<span>${names.length > 1 ? "Quelques sites ne répondent" : "Un site ne répond"} pas en ce moment : les autres sont affichés.</span></div>`);
     box.prepend(note);
   }
 
@@ -1023,7 +1023,7 @@
     const wrap = h(`<div class="modal-wrap"><div class="modal glass wide" style="padding:16px;gap:12px">
       <div style="position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:${it.width && it.height ? it.width + "/" + it.height : "16/9"};margin:0 auto;width:min(100%, calc(64vh * ${it.width && it.height ? it.width + " / " + it.height : "16 / 9"}))"></div>
       <div class="row-line"><div class="lbl"><b>${esc(it.title)}</b><small>${esc([resLabel(it.width, it.height), it.width && it.height ? it.width + "×" + it.height : ""].filter(Boolean).join(" · "))}</small></div>
-      <div style="display:flex;gap:8px">${it.page ? `<button class="btn" data-a="src">${icon("external")}<span>Source</span></button>` : ""}
+      <div style="display:flex;gap:8px">
       <button class="btn" data-a="dl">${icon("download")}<span>Bibliothèque</span></button>
       <button class="btn primary" data-a="apply">${icon("play", "fill")}<span>Appliquer sur ${esc(targetLabel())}</span></button></div></div></div></div>`);
     const box = $(".modal > div", wrap);
