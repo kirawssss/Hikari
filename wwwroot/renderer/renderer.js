@@ -145,7 +145,7 @@
       });
       v.play().catch(() => { });
       v.addEventListener("loadedmetadata", () => { if (layer === L) applySettings(); });
-      L.dispose = () => { if (L.blend) L.blend.stop = true; v.pause(); v.removeAttribute("src"); v.load(); };
+      L.dispose = () => { if (L.blend) L.blend.stop = true; if (L.glide) L.glide.stop = true; v.pause(); v.removeAttribute("src"); v.load(); };
     } else if (it.type === "image") {
       const img = document.createElement("img");
       img.decoding = "async";
@@ -226,6 +226,8 @@
       // slowed: fade between pictures (unless the smooth file already has them all), plus motion blur if wanted
       const mb = Math.max(0, Math.min(1, +S.motionBlur || 0)), slowed = speedOf() < 0.95;
       setBlend(slowed && ((blendOn && !smooth) || mb > 0));
+      setGlide(!layer.blend && (S.parallax > 0 || !!S.kenburns));
+      if (layer.glide) { layer.glide.style.objectFit = v.style.objectFit; layer.glide.style.objectPosition = v.style.objectPosition; }
       if (layer.blend) { layer.blend.interp = blendOn; layer.blend.mb = mb; }
       if (layer.blend) { layer.blend.out.style.objectFit = v.style.objectFit; layer.blend.out.style.objectPosition = v.style.objectPosition; }
       layer.video.playbackRate = smooth ? 1 : speedOf();
@@ -284,6 +286,40 @@
     L.blend = B;
     L.media.appendChild(out);
     kick();
+  }
+
+  // A moving video (follows the mouse, slow zoom) is drawn by the browser snapped to whole pixels: it stands still,
+  // then jumps a pixel, where a photo glides by fractions of a pixel. Each new video picture is copied into a canvas
+  // instead, and the canvas moves exactly like a photo does.
+  function setGlide(on) {
+    const L = layer;
+    if (!L || !L.video) return;
+    if (!on || !L.video.requestVideoFrameCallback) {
+      if (L.glide) { L.glide.stop = true; L.glide.remove(); L.glide = null; }
+      return;
+    }
+    if (L.glide) return;
+    const v = L.video, c = document.createElement("canvas");
+    c.className = "glide";
+    c.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0";
+    const g = c.getContext("2d", { alpha: false });
+    const draw = () => {
+      if (c.stop) return;
+      if (v.videoWidth && v.videoHeight) {
+        const d = window.devicePixelRatio || 1;
+        // a little larger than the screen: the zoom and the mouse depth enlarge it by up to ~15 %
+        const sw = (screenEl.clientWidth || innerWidth) * d * 1.2, sh = (screenEl.clientHeight || innerHeight) * d * 1.2;
+        const k = Math.min(1, Math.max(sw / v.videoWidth, sh / v.videoHeight));
+        const w = Math.max(2, Math.round(v.videoWidth * k)), h = Math.max(2, Math.round(v.videoHeight * k));
+        if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+        g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+        try { g.drawImage(v, 0, 0, w, h); c.style.opacity = "1"; } catch { }
+      }
+      v.requestVideoFrameCallback(draw);
+    };
+    v.requestVideoFrameCallback(draw);
+    L.glide = c;
+    L.media.appendChild(c);
   }
 
   // Motion blur: each new screen picture is laid over the last one instead of replacing it, so what moves leaves a
@@ -358,6 +394,34 @@
     return layer.type === "shader" || !!layer.blend || S.parallax > 0 || S.kenburns || effects.active || viz.active || S.audioReact > 0;
   }
 
+  // ---------- motion measurement (diagnostics): while the mouse moves, every 3 s, tell the host
+  // how often the wallpaper was really drawn, how big each step was, and how the video kept up ----------
+  const perf = { msgs: 0, moved: 0, frames: 0, maxGap: 0, last: 0, maxStep: 0, sumStep: 0, ptx: 0, pty: 0, vf: 0, t0: 0, drop0: 0, tot0: 0 };
+  function perfFrame(now, tx, ty) {
+    if (now - perf.moved > 500) { perf.t0 = 0; return; }   // only while the mouse is moving
+    const v = layer && layer.video;
+    if (!perf.t0) {
+      Object.assign(perf, { t0: now, last: now, frames: 0, maxGap: 0, maxStep: 0, sumStep: 0, msgs: 0, vf: 0, ptx: tx, pty: ty });
+      const q = v && v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+      perf.drop0 = q ? q.droppedVideoFrames : 0; perf.tot0 = q ? q.totalVideoFrames : 0;
+      if (v && v.requestVideoFrameCallback && !v._perfCb) { v._perfCb = true; const cb = () => { perf.vf++; v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }
+      return;
+    }
+    perf.frames++;
+    perf.maxGap = Math.max(perf.maxGap, now - perf.last); perf.last = now;
+    const step = Math.hypot(tx - perf.ptx, ty - perf.pty); perf.ptx = tx; perf.pty = ty;
+    perf.maxStep = Math.max(perf.maxStep, step); perf.sumStep += step;
+    const span = now - perf.t0;
+    if (span < 3000) return;
+    const q = v && v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+    const s = `${layer.type} ${Math.round(perf.frames * 1000 / span)} img/s (limite ${fps || "aucune"}), pire attente ${perf.maxGap.toFixed(0)} ms, ` +
+      `pas moyen ${(perf.sumStep / Math.max(1, perf.frames)).toFixed(2)} px, plus grand pas ${perf.maxStep.toFixed(2)} px, souris ${Math.round(perf.msgs * 1000 / span)} msg/s` +
+      (v ? `, video ${v.videoWidth}x${v.videoHeight} ${Math.round(perf.vf * 1000 / span)} img/s, perdues ${q ? q.droppedVideoFrames - perf.drop0 : "?"}/${q ? q.totalVideoFrames - perf.tot0 : "?"}` : "") +
+      `, ecran ${screen.width}x${screen.height}@${devicePixelRatio}`;
+    send({ t: "perf", s });
+    perf.t0 = 0;
+  }
+
   function kick() {
     if (!raf && wantsLoop()) { lastFrame = 0; lastTick = performance.now(); raf = requestAnimationFrame(loop); }
   }
@@ -400,6 +464,7 @@
       }
       scale += a.bass * 0.035;
       if (scale !== 1 || tx || ty) layer.media.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+      perfFrame(now, tx, ty);
       // Widgets pinned to the wallpaper follow the same motion, relative to the resting framing
       // (mouse centred, no beat) so the editor layout stays the reference.
       const rest = 1 + (S.parallax > 0 ? S.parallax * 0.08 : 0) + (S.kenburns ? 0.06 : 0);
@@ -495,6 +560,7 @@
         break;
       case "mouse":
         mouse.tx = m.x; mouse.ty = m.y;
+        perf.msgs++; perf.moved = performance.now();
         if (layer && layer.iframe) try { layer.iframe.contentWindow.postMessage({ hikari: "mouse", x: m.x, y: m.y }, "*"); } catch { }
         break;
     }

@@ -100,6 +100,11 @@ internal sealed class WallpaperWindow : Form
                     PageReady?.Invoke();
                     break;
 
+                case "perf":
+                    // motion measurement sent by the renderer while the mouse moves (diagnostics)
+                    Paths.Log($"Perf {MonitorId}: {(r.TryGetProperty("s", out var ps) ? ps.GetString() : "")}");
+                    break;
+
                 case "needs":
                     NeedsAudio = r.GetProperty("audio").GetBoolean();
                     NeedsMouse = r.GetProperty("mouse").GetBoolean();

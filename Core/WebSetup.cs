@@ -18,11 +18,7 @@ internal static class WebSetup
                                          "--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection,msWebOOUI " +
                                          "--disable-background-timer-throttling --disable-renderer-backgrounding " +
                                          "--disable-backgrounding-occluded-windows --ignore-gpu-blocklist --enable-gpu-rasterization " +
-                                         "--enable-zero-copy " +
-                                         // Videos would otherwise sit in a separate hardware overlay that is only moved when the next
-                                         // video frame arrives: a video that follows the mouse would jump every ~33 ms instead of
-                                         // gliding like a photo. Drawing it with the rest of the page moves it on every frame.
-                                         "--disable-direct-composition-video-overlays",
+                                         "--enable-zero-copy",
         });
     }
 
