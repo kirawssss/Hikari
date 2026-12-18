@@ -2218,7 +2218,7 @@
     const chosen = new Set();
     const m = modal(`<h2 style="display:flex;align-items:center;gap:10px">${icon("heart")}Qu'est-ce qui te plaît ?</h2>
       <div class="sub">Choisis au moins 3 ambiances : « Pour toi » partira de là, puis apprendra de ce que tu regardes. Tout reste sur ce PC.</div>
-      <div class="themes">${THEMES.map((t) => `<button class="theme" data-v="${esc(t.v)}" aria-pressed="false" style="--bg:${t.bg}"><span>${esc(t.label)}</span><i>${icon("check")}</i></button>`).join("")}</div>
+      <div class="themes">${THEMES.map((t) => `<button class="theme" data-v="${esc(t.v)}" aria-pressed="false" style="--bg:${t.bg}">${(window.THEME_ART || {})[t.v] || ""}<span>${esc(t.label)}</span><i>${icon("check")}</i></button>`).join("")}</div>
       <div class="actions"><button class="btn ghost" data-skip>Passer</button><button class="btn primary" data-go disabled>${icon("sparkles")}<span>Choisis encore 3</span></button></div>`, true);
     const go_ = $("[data-go]", m), lbl = $("span", go_);
     const update = () => { const left = 3 - chosen.size; go_.disabled = left > 0; lbl.textContent = left > 0 ? `Choisis encore ${left}` : "C'est parti"; };
