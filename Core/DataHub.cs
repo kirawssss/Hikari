@@ -442,6 +442,7 @@ public sealed class DataHub : IDisposable
     private MMDevice? _dev;
     private string? _devId;
     private string _devKind = "other";
+    private string _devName = "";
     private int _devCheck;
 
     private void ReleaseDevice() { try { _dev?.Dispose(); } catch { } _dev = null; _devId = null; }
@@ -464,7 +465,9 @@ public sealed class DataHub : IDisposable
                 _devKind = v switch { 3 or 5 => "headphones", 1 => "speakers", 2 => "speakers", 9 => "hdmi", _ => "other" };
             }
             catch { }
-            var n = d.FriendlyName.ToLowerInvariant();
+            // Reading the name costs ~80 ms (property store round trip): once per device, never per tick.
+            _devName = d.FriendlyName;
+            var n = _devName.ToLowerInvariant();
             if (_devKind == "other" && Regex.IsMatch(n, "casque|headset|headphone|écouteur|earbud|arctis|hyperx|cloud|kraken|buds|airpods|wh-|g pro|blackshark")) _devKind = "headphones";
         }
         catch { ReleaseDevice(); }
@@ -482,7 +485,7 @@ public sealed class DataHub : IDisposable
             var vol = _dev.AudioEndpointVolume;
             Publish("audioOut", new JsonObject
             {
-                ["name"] = _dev.FriendlyName, ["kind"] = _devKind,
+                ["name"] = _devName, ["kind"] = _devKind,
                 ["volume"] = Math.Round(vol.MasterVolumeLevelScalar, 3), ["muted"] = vol.Mute,
                 ["peak"] = Math.Round(peak, 3), ["l"] = Math.Round(l, 3), ["r"] = Math.Round(r, 3),
             });
