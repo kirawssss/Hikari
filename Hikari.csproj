@@ -23,6 +23,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
   </ItemGroup>
@@ -32,5 +33,14 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+
+  <!-- ONNX Runtime ships engines for every OS: Hikari only needs the Windows x64 one. -->
+  <Target Name="TrimOnnxRuntimes" AfterTargets="Publish">
+    <ItemGroup>
+      <_OnnxExtra Include="$(PublishDir)runtimes\**\*onnxruntime*" Exclude="$(PublishDir)runtimes\win-x64\native\onnxruntime.dll;$(PublishDir)runtimes\win-x64\native\onnxruntime_providers_shared.dll" />
+    </ItemGroup>
+    <Delete Files="@(_OnnxExtra)" />
+    <RemoveDir Directories="$(PublishDir)runtimes\android;$(PublishDir)runtimes\ios;$(PublishDir)runtimes\linux-arm64;$(PublishDir)runtimes\linux-x64;$(PublishDir)runtimes\osx-arm64" />
+  </Target>
 
 </Project>

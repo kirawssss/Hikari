@@ -555,6 +555,27 @@ internal sealed class UiBridge : IDisposable
                 _mgr.EndDesktopEdit();
                 return null;
 
+            case "aiState":
+            {
+                var url = Str(a, "url");
+                return new { ready = AiCheck.Ready, sizeMB = (int)Math.Round(AiCheck.ModelSize / 1048576.0), score = url == "" ? null : AiCheck.Cached(url), threshold = AiCheck.Threshold };
+            }
+
+            case "aiCheck":
+            {
+                var url = Str(a, "url");
+                var key = "ai:" + url;
+                var cts = new CancellationTokenSource();
+                if (!Downloads.TryAdd(key, cts)) throw new InvalidOperationException("Analyse déjà en cours");
+                try
+                {
+                    var score = await AiCheck.CheckAsync(url,
+                        (stage, p) => _window.Dispatcher.InvokeAsync(() => Emit("aiCheck", new { url, stage, progress = p })), cts.Token);
+                    return new { score, threshold = AiCheck.Threshold };
+                }
+                finally { Downloads.TryRemove(key, out _); }
+            }
+
             default:
                 if (cmd.Length > 1 && cmd[0] == (char)119 && char.IsUpper(cmd[1]))
                     return await _mgr.Widgets.HandleAsync(cmd, a, null,

@@ -61,7 +61,7 @@
         };
         case "search":
           if (a.source === "pexels") return { items: [], hasMore: false, error: "NEEDKEY:pexels" };
-          return { items: Array.from({ length: 18 }, (_, i) => ({ source: a.source, remoteId: a.page + "-" + i, title: ["Sakura street", "Night city", "Lofi room", "Sunset sea", "Starry sky", "Rainy alley"][i % 6], type: a.source === "wallhaven" ? "image" : "video", thumb: grad(i), url: "", width: 3840, height: 2160, author: "demo" })), hasMore: a.page < 3 };
+          return { items: Array.from({ length: 18 }, (_, i) => ({ source: a.source, remoteId: a.page + "-" + i, title: ["Sakura street", "Night city", "Lofi room", "Sunset sea", "Starry sky", "Rainy alley"][i % 6], type: a.source === "wallhaven" ? "image" : "video", thumb: grad(i), url: a.source === "wallhaven" ? "https://demo.invalid/full-" + a.page + "-" + i + ".jpg" : "", width: 3840, height: 2160, author: "demo" })), hasMore: a.page < 3 };
         case "taste": (window.__mockTaste ||= []).push(...a.events); return null;
         case "tasteSeed": case "undo": case "lockScreenNow": return a && cmd === "undo" ? true : {};
         case "download": return { id: "dl-" + a.item.remoteId, title: a.item.title, type: a.item.type, source: a.item.source, settings: {} };
@@ -83,6 +83,14 @@
         }
         case "smoothCancel": { const j = (this.jobs || []).find((x) => x.id === a.job); if (j) { if (j.state === "running") j.state = "cancelled"; else this.jobs.splice(this.jobs.indexOf(j), 1); } (listeners.smooth || []).forEach((f) => f((this.jobs || []).map((x) => ({ ...x })))); return true; }
         case "smoothClear": this.jobs = (this.jobs || []).filter((x) => x.state === "running"); (listeners.smooth || []).forEach((f) => f(this.jobs.map((x) => ({ ...x })))); return true;
+        case "aiState": return { ready: !!this.aiModel, sizeMB: 168, score: (this.ai ||= {})[a.url] ?? null, threshold: 0.42 };
+        case "aiCheck": {
+          const send = (stage, progress) => (listeners.aiCheck || []).forEach((f) => f({ url: a.url, stage, progress }));
+          if (!this.aiModel) { for (let p = 0; p <= 1; p += 0.25) { send("model", p); await new Promise((r) => setTimeout(r, 250)); } this.aiModel = true; }
+          send("image", 0.5); await new Promise((r) => setTimeout(r, 300)); send("scan", 0); await new Promise((r) => setTimeout(r, 900));
+          const score = /-[02468]\.jpg$/.test(a.url) ? 0.87 : 0.05;
+          return { score: ((this.ai ||= {})[a.url] = score), threshold: 0.42 };
+        }
         case "tasteTop": return [{ feature: "rain", pref: 0.6 }, { feature: "cyberpunk", pref: 0.5 }, { feature: "night", pref: 0.3 }];
         default: return null;
       }
@@ -1061,9 +1069,12 @@
       <div style="position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:${it.width && it.height ? it.width + "/" + it.height : "16/9"};margin:0 auto;width:min(100%, calc(64vh * ${it.width && it.height ? it.width + " / " + it.height : "16 / 9"}))"></div>
       <div class="row-line"><div class="lbl"><b>${esc(it.title)}</b><small>${esc([resLabel(it.width, it.height), it.width && it.height ? it.width + "×" + it.height : ""].filter(Boolean).join(" · "))}</small></div>
       <div style="display:flex;gap:8px">
+      ${canAi(it) ? `<button class="btn" data-a="ai" title="Cherche des traces d'image générée par IA dans l'image entière">${icon("sparkles")}<span>Analyser (IA ?)</span></button>` : ""}
       <button class="btn" data-a="dl">${icon("download")}<span>Bibliothèque</span></button>
-      <button class="btn primary" data-a="apply">${icon("play", "fill")}<span>Appliquer sur ${esc(targetLabel())}</span></button></div></div></div></div>`);
+      <button class="btn primary" data-a="apply">${icon("play", "fill")}<span>Appliquer sur ${esc(targetLabel())}</span></button></div></div>
+      <div class="ai-out" data-ai-out hidden></div></div></div>`);
     const box = $(".modal > div", wrap);
+    if (canAi(it)) aiPanel(it, wrap);
     if (it.type === "video" && (it.preview || it.url)) {
       const v = h(`<video autoplay muted loop playsinline style="width:100%;height:100%;object-fit:contain"></video>`);
       v.src = it.preview || it.url; if (it.thumb) v.poster = it.thumb;
@@ -1086,9 +1097,55 @@
       if (e.target === wrap) return close();
       const a = e.target.closest("[data-a]")?.dataset.a;
       if (a === "src") call("openUrl", { url: it.page });
+      if (a === "ai" || a === "ai-ok") wrap.aiRun?.(a === "ai-ok");
       if (a === "dl" || a === "apply") { close(); downloadRemote(it, card, a === "apply", null); }
     });
     $("#modal-root").appendChild(wrap);
+  }
+
+  // ---------- "Is it AI?" check (on demand, full image, local detector) ----------
+  const canAi = (it) => it.type === "image" && /^https:\/\//i.test(it.url || "");
+  const aiWatch = new Map(); // url -> progress callback
+  on("aiCheck", ({ url, stage, progress }) => aiWatch.get(url)?.(stage, progress));
+
+  async function aiPanel(it, wrap) {
+    const out = $("[data-ai-out]", wrap), btn = $('[data-a="ai"]', wrap);
+    const lbl = $("span", btn);
+    const note = `<small>Repère environ une image IA sur deux : un résultat négatif ne prouve rien. Pensé pour l'anime et le dessin. Détecteur Slopscan-Anime (Dominik72, CC BY-NC 4.0).</small>`;
+    const show = (score, thr) => {
+      const ai = score >= thr, pct = Math.round(score * 100);
+      out.hidden = false;
+      out.innerHTML = `<div class="ai-res ${ai ? "is-ai" : "no-ai"}"><b>${ai ? "IA probable" : "Aucun signe d'IA repéré"}</b><span>${pct} %</span></div>${note}`;
+      btn.disabled = true; lbl.textContent = ai ? "IA probable" : "Analysé";
+    };
+    let busy = false;
+    wrap.aiRun = async (confirmed) => {
+      if (busy) return;
+      const s = await call("aiState", { url: it.url });
+      if (s.score != null) return show(s.score, s.threshold);
+      if (!s.ready && !confirmed) {
+        out.hidden = false;
+        out.innerHTML = `<div class="ai-ask"><span>Le détecteur pèse ${s.sizeMB} Mo. Il se télécharge une seule fois, puis chaque analyse prend quelques secondes.</span><button class="btn sm primary" data-a="ai-ok">${icon("download")}<span>Télécharger et analyser</span></button></div>${note}`;
+        return;
+      }
+      busy = true; btn.disabled = true; out.hidden = false;
+      out.innerHTML = `<div class="ai-ask"><span data-ai-st>Préparation…</span></div>`;
+      const stEl = $("[data-ai-st]", out);
+      aiWatch.set(it.url, (stage, p) => {
+        const pct = Math.round(p * 100);
+        stEl.textContent = stage === "model" ? `Téléchargement du détecteur… ${pct} %` : stage === "image" ? `Chargement de l'image entière… ${pct} %` : "Analyse en cours…";
+      });
+      try {
+        const r = await call("aiCheck", { url: it.url });
+        if (document.body.contains(wrap)) show(r.score, r.threshold);
+        else toast(`${it.title} : ${r.score >= r.threshold ? "IA probable" : "aucun signe d'IA"} (${Math.round(r.score * 100)} %)`, "ok", "sparkles");
+      } catch (e) {
+        btn.disabled = false;
+        out.innerHTML = `<div class="ai-ask"><span>Analyse impossible : ${esc(e.message)}</span></div>`;
+      } finally { busy = false; aiWatch.delete(it.url); }
+    };
+    // Already checked earlier in this session: show it straight away.
+    try { const s = await call("aiState", { url: it.url }); if (s.score != null) show(s.score, s.threshold); } catch { }
   }
 
   function openCatalogModal() {
