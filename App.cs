@@ -82,6 +82,7 @@ public sealed class App : Application
 
         if (!e.Args.Contains("--background")) ShowWindow();
         _ = System.Threading.Tasks.Task.Run(Hikari.Core.Startup.EnsureShortcut);
+        _rivalTimer = new Timer(_ => CheckRivals(), null, 8000, 30000);
         if (e.Args.Contains("--check-update")) _ = _mgr.Updater.CheckAsync();
     }
 
@@ -185,6 +186,36 @@ public sealed class App : Application
         _window.Focus();
     }
 
+    private Timer? _rivalTimer;
+    private string? _rivalShown;
+    private static readonly (string Process, string Name)[] Rivals =
+    {
+        ("wallpaper64", "Wallpaper Engine"), ("wallpaper32", "Wallpaper Engine"),
+        ("Lively", "Lively Wallpaper"), ("livelywpf", "Lively Wallpaper"),
+    };
+
+    /// <summary>Another animated-wallpaper app fights Hikari for the layer behind the desktop icons,
+    /// which can freeze the display. Warns once each time one is started (runs on a timer thread).</summary>
+    private void CheckRivals()
+    {
+        string? found = null;
+        foreach (var (proc, name) in Rivals)
+        {
+            var ps = System.Diagnostics.Process.GetProcessesByName(proc);
+            foreach (var p in ps) p.Dispose();
+            if (ps.Length > 0) { found = name; break; }
+        }
+        if (found == _rivalShown) return;
+        _rivalShown = found;
+        if (found == null) return;
+        Paths.Log($"Rival wallpaper app running: {found}");
+        Dispatcher.InvokeAsync(() => _tray?.ShowBalloonTip(10000,
+            Lang.T($"{found} est ouvert", $"{found} is running"),
+            Lang.T($"{found} et Hikari se disputent le bureau, ce qui peut figer ton fond d'écran. Ferme l'un des deux.",
+                   $"{found} and Hikari fight over the desktop, which can freeze your wallpaper. Close one of them."),
+            Forms.ToolTipIcon.Warning));
+    }
+
     private bool _restarting;
     /// <summary>The browser engine died (driver crash, killed process…): start a fresh Hikari instead of showing black screens.
     /// Only once per run, and not right after start, so a broken setup cannot loop.</summary>
@@ -201,6 +232,7 @@ public sealed class App : Application
     private void Quit()
     {
         _window?.Close();
+        _rivalTimer?.Dispose();
         if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
         _mgr?.Dispose();
         _mutex?.ReleaseMutex();
