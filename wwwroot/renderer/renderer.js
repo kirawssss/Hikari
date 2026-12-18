@@ -50,12 +50,12 @@
   // ---------- host calls (answered by {t:"reply"}) ----------
   let rid = 0;
   const pending = new Map();
-  function call(cmd, args) {
+  function call(cmd, args, timeout) {
     return new Promise((res, rej) => {
       const id = ++rid;
       pending.set(id, { res, rej });
       send({ t: "host", rid: id, cmd, args: args || {} });
-      setTimeout(() => { if (pending.has(id)) { pending.delete(id); rej(new Error("pas de réponse")); } }, 60000);
+      setTimeout(() => { if (pending.has(id)) { pending.delete(id); rej(new Error("pas de réponse")); } }, timeout || 60000);
     });
   }
 

@@ -174,6 +174,34 @@ public sealed class WidgetService
             case "wLibrary":
                 return LibrarySummary();
 
+            // ---- click-to-cut (cutout editor) ----
+            case "wCutState":
+                return new { ready = AutoCut.Ready, sizeMB = (int)Math.Round(AutoCut.ModelSize / 1048576.0) };
+
+            case "wCutDownload":
+                await AutoCut.DownloadAsync(System.Threading.CancellationToken.None);
+                return new { ready = AutoCut.Ready };
+
+            case "wCutPrepare":
+            {
+                var url = Str(a, "image");
+                int comma = url.IndexOf(',');
+                if (!url.StartsWith("data:image/", StringComparison.Ordinal) || comma < 0) throw new InvalidOperationException("Image illisible.");
+                await AutoCut.PrepareAsync(Convert.FromBase64String(url[(comma + 1)..]), System.Threading.CancellationToken.None);
+                return new { ok = true };
+            }
+
+            case "wCutPoint":
+            {
+                var pts = new List<(float, float, int)>();
+                if (a.TryGetProperty("points", out var pl) && pl.ValueKind == JsonValueKind.Array)
+                    foreach (var p in pl.EnumerateArray().Take(24))
+                        pts.Add(((float)p[0].GetDouble(), (float)p[1].GetDouble(), p[2].GetInt32() == 0 ? 0 : 1));
+                if (pts.Count == 0) return new { zones = Array.Empty<object>() };
+                var zones = await AutoCut.PointAsync(pts, System.Threading.CancellationToken.None);
+                return new { zones = zones.Select(z => new { shapes = z.Shapes, area = z.Area, score = z.Score }) };
+            }
+
             case "wAction":
                 if (a.TryGetProperty("action", out var act)) await Data.ExecuteAsync(JsonNode.Parse(act.GetRawText()));
                 return null;

@@ -260,6 +260,20 @@ body.ed-drop-ok #ed-ov { outline-color: var(--accent, #a78bfa); background: rgba
 .ed-draw-top { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; white-space: nowrap; padding: 7px 8px 7px 16px; border-radius: 14px; background: rgba(20, 12, 36, .92); color: #fff; font: 500 13px Outfit, system-ui; box-shadow: 0 8px 24px -8px rgba(0, 0, 0, .6); cursor: default; -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 .ed-draw-top .tx { display: flex; align-items: center; gap: 8px; }
 .ed-draw-top .tx .wi { color: #f472b6; }
+.ed-draw-top { width: max-content; max-width: calc(100% - 36px); box-sizing: border-box; }
+.ed-draw-top .tx { white-space: normal; line-height: 1.35; min-width: 0; }
+.ed-draw-top > :not(.tx) { flex: none; white-space: nowrap; }
+.ed-cutmode { display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: rgba(255, 255, 255, .08); }
+.ed-cutmode button { display: flex; align-items: center; gap: 6px; padding: 5px 11px; border: 0; border-radius: 8px; background: none; color: rgba(255, 255, 255, .7); font: 600 13px Outfit, system-ui; cursor: pointer; }
+.ed-cutmode button .wi { width: 15px; height: 15px; }
+.ed-cutmode button.on { background: #f472b6; color: #fff; }
+.ed-auto-st { padding: 5px 10px; border-radius: 9px; background: rgba(244, 114, 182, .18); color: #fbcfe8; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ed-auto-ask { display: flex; align-items: center; gap: 8px; padding-left: 12px; border-left: 1px solid rgba(255, 255, 255, .15); }
+#ed-draw.auto { cursor: cell; }
+#ed-draw.auto .ed-assist { display: none; }
+#ed-draw .auto path { fill: rgba(244, 114, 182, .38); stroke: #fff; stroke-width: 2; }
+#ed-draw path.apos { stroke: #4ade80; stroke-width: 11; }
+#ed-draw path.aneg { stroke: #f87171; stroke-width: 11; }
 .ed-assist { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 10px; background: rgba(255, 255, 255, .08); cursor: pointer; font-weight: 600; }
 .ed-assist input { display: none; }
 .ed-assist i { position: relative; width: 30px; height: 17px; border-radius: 99px; background: rgba(255, 255, 255, .25); transition: background .2s; }

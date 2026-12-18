@@ -879,8 +879,9 @@
   function drawCut(w) {
     if (E.drawEnd) return;
     const r = R.area.getBoundingClientRect();
-    const ov = h(`<div id="ed-draw"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none"><g class="old"></g><path class="cur"/><path class="band"/><path class="dots"/><path class="first"/></svg>
-      <div class="ed-draw-top"><span class="tx">${ico("edit")}<span><b>Glisse</b> pour tracer à main levée · <b>clique</b> pour poser des points, puis clique le premier point pour fermer · <b>Entrée</b> pour valider</span></span>
+    const ov = h(`<div id="ed-draw"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none"><g class="old"></g><g class="auto"></g><path class="cur"/><path class="band"/><path class="dots"/><path class="first"/><path class="apos"/><path class="aneg"/></svg>
+      <div class="ed-draw-top"><div class="ed-cutmode"><button data-m="draw" title="Trace la zone toi-même">${ico("edit")}<span>Tracer</span></button><button data-m="auto" title="Clique sur un objet : Hikari trouve son contour">${ico("sparkles")}<span>Auto</span></button></div>
+      <span class="tx"><span></span></span><span class="ed-auto-st" hidden></span>
       <label class="ed-assist" title="Lisse ton tracé et l'accroche aux contours du fond quand il passe tout près"><input type="checkbox"><i></i><span>Assistance</span></label></div>
       <div class="ed-draw-tip"></div></div>`);
     Object.assign(ov.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
@@ -892,6 +893,103 @@
     const showOld = () => { old.innerHTML = (w.p.shapes || []).map((z) => `<path d="${HW.cutPath(z)}"/>`).join(""); };
     showOld();
     ov.addEventListener("dragstart", (e) => e.preventDefault());
+    ov.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    // ---- « Auto »: click an object, the model finds its outline (MobileSAM, run by the app) ----
+    const MODE_KEY = "hikari.cutMode";
+    const HINTS = {
+      draw: "<b>Glisse</b> pour tracer à main levée · <b>clique</b> pour poser des points, puis clique le premier point pour fermer · <b>Entrée</b> pour valider",
+      auto: "<b>Clique</b> sur ce que tu veux découper · <b>clic droit</b> pour en retirer une partie · <b>molette</b> : zone plus petite ou plus grande · <b>Entrée</b> pour l'ajouter",
+    };
+    const hint = $(".ed-draw-top .tx > span", ov), stEl = $(".ed-auto-st", ov);
+    const ag = $("g.auto", ov), apos = $("path.apos", ov), aneg = $("path.aneg", ov);
+    const A = { prepared: false, preparing: null, points: [], zones: [], idx: -1, seq: 0 };
+    let mode = "draw";
+    const status = (t) => { stEl.hidden = !t; stEl.innerHTML = t || ""; };
+    const showAuto = () => {
+      const z = A.zones[A.idx];
+      ag.innerHTML = z ? z.shapes.map((sh) => `<path d="${HW.cutPath(sh)}"/>`).join("") : "";
+      const dotsOf = (l) => A.points.filter((q) => q[2] === l).map(([x, y]) => `M${f(x)} ${f(y)}l0 0`).join("");
+      apos.setAttribute("d", dotsOf(1)); aneg.setAttribute("d", dotsOf(0));
+      if (mode === "auto" && !A.preparing) status(z && A.zones.length > 1 ? `Taille ${A.idx + 1} / ${A.zones.length}` : "");
+    };
+    const autoClear = () => { A.seq++; A.points = []; A.zones = []; A.idx = -1; showAuto(); };
+    /** Asks before the one-time model download. Resolves true to go on. */
+    const askDownload = (mb) => new Promise((done) => {
+      const box = h(`<span class="ed-auto-ask">La découpe auto utilise un modèle de ${mb} Mo, téléchargé une seule fois.</span>`);
+      const close = (v) => { box.parentNode && box.parentNode.removeChild(box); done(v); };
+      box.append(btn("Télécharger", "download", () => close(true), "primary"), btn("Plus tard", "", () => close(false)));
+      $(".ed-draw-top", ov).appendChild(box);
+    });
+    function autoPrepare() {
+      if (A.prepared) return Promise.resolve(true);
+      if (A.preparing) return A.preparing;
+      A.preparing = (async () => {
+        const st = await R.call("wCutState");
+        if (!st.ready) {
+          if (!(await askDownload(st.sizeMB))) return false;
+          status("Téléchargement du modèle…");
+          await R.call("wCutDownload", {}, 20 * 60000);
+        }
+        const snap = R.snapshot && R.snapshot(1024);
+        if (!snap) { toast("Ce fond ne se lit pas : la découpe auto marche sur les images et les vidéos", "x"); return false; }
+        status("Lecture du fond…");
+        await R.call("wCutPrepare", { image: snap.toDataURL("image/jpeg", 0.92) }, 120000);
+        return (A.prepared = true);
+      })().catch((err) => { toast("Découpe auto impossible : " + err.message, "x"); return false; })
+        .finally(() => { A.preparing = null; status(""); showAuto(); });
+      return A.preparing;
+    }
+    async function autoRun() {
+      const my = ++A.seq;
+      if (!A.points.length) { A.zones = []; A.idx = -1; showAuto(); return; }
+      try {
+        const res = await R.call("wCutPoint", { points: A.points });
+        if (my !== A.seq) return;
+        const prev = A.zones[A.idx];
+        A.zones = res.zones || [];
+        if (!A.zones.length) { A.idx = -1; toast("Rien de net à cet endroit : essaie un peu à côté", "x"); }
+        else if (prev && A.points.length > 1) {
+          // refining: stay near the size that was chosen
+          A.idx = A.zones.reduce((b, z, i) => (Math.abs(z.area - prev.area) < Math.abs(A.zones[b].area - prev.area) ? i : b), 0);
+        } else A.idx = A.zones.reduce((b, z, i) => (z.score > A.zones[b].score ? i : b), 0); // the zone the model is surest of
+        showAuto();
+      } catch (err) { if (my === A.seq) toast("Découpe auto impossible : " + err.message, "x"); }
+    }
+    async function autoClick(p, label) {
+      if (!(await autoPrepare())) { if (!A.prepared) setMode("draw"); return; }
+      if (!A.points.length && label === 0) return toast("Clique d'abord sur ce que tu veux découper", "x");
+      A.points.push([+p[0].toFixed(4), +p[1].toFixed(4), label]);
+      showAuto();
+      autoRun();
+    }
+    const autoCommit = () => {
+      const z = A.zones[A.idx];
+      if (!z) return false;
+      snapshot();
+      w.p.shapes = (w.p.shapes || []).concat(z.shapes.map((sh) => sh.map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)])));
+      changed(w, "full"); renderRight(); showOld(); count();
+      autoClear();
+      toast("Zone ajoutée · clique un autre objet, ou Entrée pour valider", "check");
+      return true;
+    };
+    function setMode(m) {
+      mode = m === "auto" ? "auto" : "draw";
+      try { localStorage.setItem(MODE_KEY, mode); } catch { }
+      $$(".ed-cutmode button", ov).forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
+      ov.classList.toggle("auto", mode === "auto");
+      hint.innerHTML = HINTS[mode];
+      poly = free = null; press = null; hover = null; show();
+      autoClear(); status("");
+      if (mode === "auto") autoPrepare().then((ok) => { if (!ok && mode === "auto" && !A.prepared) setMode("draw"); });
+    }
+    $$(".ed-cutmode button", ov).forEach((b) => (b.onclick = () => setMode(b.dataset.m)));
+    ov.addEventListener("wheel", (e) => {
+      if (mode !== "auto" || A.zones.length < 2) return;
+      e.preventDefault();
+      A.idx = clamp(A.idx + (e.deltaY > 0 ? 1 : -1), 0, A.zones.length - 1);
+      showAuto();
+    }, { passive: false });
 
     const f = (v) => (v * 1000).toFixed(1);
     const norm = (e) => [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)];
@@ -936,7 +1034,14 @@
     };
 
     ov.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || e.target.closest(".ed-draw-tip, .ed-draw-top")) return;
+      if (e.target.closest(".ed-draw-tip, .ed-draw-top")) return;
+      if (mode === "auto") {
+        if (e.button !== 0 && e.button !== 2) return;
+        e.preventDefault(); e.stopPropagation();
+        autoClick(norm(e), e.button === 2 || e.altKey ? 0 : 1);
+        return;
+      }
+      if (e.button !== 0) return;
       e.preventDefault(); e.stopPropagation();
       ov.setPointerCapture(e.pointerId);
       if (nearFirst(e)) { closePoly(); press = null; return; }
@@ -979,8 +1084,13 @@
     E.drawUndo = () => { if (!(w.p.shapes || []).length) return; snapshot(); w.p.shapes = w.p.shapes.slice(0, -1); changed(w, "full"); renderRight(); showOld(); count(); };
     /** Keys while drawing. Returns true when the key was used. */
     E.drawKey = (k, mod) => {
-      if (k === "enter") { if (!closePoly()) E.drawEnd(); return true; }
-      if (k === "escape") { if (poly || free) { poly = free = null; show(); toast("Tracé en cours effacé", "minus"); } else E.drawEnd(); return true; }
+      if (k === "enter") { if (!(mode === "auto" ? autoCommit() : closePoly())) E.drawEnd(); return true; }
+      if (k === "escape") {
+        if (mode === "auto" && A.points.length) { autoClear(); toast("Sélection effacée", "minus"); }
+        else if (poly || free) { poly = free = null; show(); toast("Tracé en cours effacé", "minus"); } else E.drawEnd();
+        return true;
+      }
+      if (mode === "auto" && A.points.length && (k === "backspace" || (mod && k === "z"))) { A.points.pop(); autoRun(); return true; }
       if (k === "backspace" || (mod && k === "z")) {
         if (poly) {
           // back to the previous clicked point
@@ -1006,13 +1116,14 @@
       changed(w, "full"); renderRight(); showOld(); count();
       toast("Découpes supprimées · Ctrl+Z pour les récupérer", "minus");
     }, "danger");
-    const done = btn("Valider", "check", () => { if (!closePoly()) E.drawEnd(); }, "primary");
+    const done = btn("Valider", "check", () => { if (!(mode === "auto" ? autoCommit() : closePoly())) E.drawEnd(); }, "primary");
     $(".ed-draw-tip", ov).append(wipe, back, done);
     const count = () => {
       back.classList.toggle("dim", !(w.p.shapes || []).length);
       wipe.classList.toggle("dim", !list().some((x) => x.type === "cutout" && (x.p.shapes || []).length));
     };
     count();
+    setMode((() => { try { return localStorage.getItem(MODE_KEY); } catch { return null; } })() === "auto" ? "auto" : "draw");
     document.body.classList.add("ed-drawing");
     select([]);
     E.drawEnd = () => {
