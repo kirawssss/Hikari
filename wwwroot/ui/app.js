@@ -1820,7 +1820,25 @@
       try { await call("wEditDesktop", { monitor: studio.monitor, itemId: studio.itemId, cut: true }); }
       catch (err) { toast(err.message, "err", "x"); }
     };
-    tools.append(pick, cut, desk);
+    // the cutouts of this wallpaper can be removed from here, without opening the editor
+    const cuts = layoutOf(it).filter((w) => w.type === "cutout");
+    const cutDel = h(`<button class="btn danger" title="Supprimer les découpes de ce fond">${icon("trash")}<span>Découpes</span></button>`);
+    cutDel.onclick = () => {
+      const m2 = modal(`<h2>Supprimer les découpes ?</h2><div class="sub">Les zones tracées sur « ${esc(it.title)} » seront effacées : tes widgets repasseront tous devant le fond. Tes widgets, eux, restent.</div><div class="foot"><button class="btn ghost" data-close>Annuler</button><button class="btn primary" data-ok style="background:linear-gradient(135deg,#f43f5e,#be123c)">${icon("trash")}<span>Supprimer</span></button></div>`);
+      $("[data-ok]", m2).onclick = async () => {
+        try {
+          const widgets = layoutOf(it).filter((w) => w.type !== "cutout");
+          await call("wSave", { itemId: it.id, widgets });
+          it.widgets = widgets;
+          if (studio.frame) postFrames({ t: "widgets", itemId: it.id, widgets }, studio.frame);
+          m2.close(); render();
+          toast("Découpes supprimées", "ok", "trash");
+        } catch (err) { toast(err.message, "err", "x"); }
+      };
+    };
+    tools.append(pick, cut);
+    if (cuts.length) tools.append(cutDel);
+    tools.append(desk);
     el.appendChild(head);
     if (!it) { el.appendChild(h(`<div class="empty glass"><div><div class="big">${icon("sparkles")}</div><h3>Aucun fond</h3><p>Ajoute d'abord un fond d'écran pour y poser des widgets.</p></div></div>`)); return; }
     const box = h(`<div class="wd-studio glass"><iframe src="../renderer/renderer.html?studio=1" title="Éditeur de widgets" allow="autoplay"></iframe></div>`);

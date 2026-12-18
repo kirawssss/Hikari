@@ -514,7 +514,7 @@
     const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (k === "escape") {
-      if (E.drawEnd) { E.drawEnd(); e.preventDefault(); return; }
+      if (E.drawKey) { E.drawKey("escape"); e.preventDefault(); return; }
       if ($(".ed-modal")) { $(".ed-modal").remove(); return; }
       if (typing) { t.blur(); return; }
       if (E.sel.length) select([]);
@@ -523,10 +523,9 @@
       return;
     }
     if (typing) return;
-    if (E.drawEnd) {
+    if (E.drawKey) {
       // while drawing: Enter validates, Ctrl+Z takes back the last zone, nothing else
-      if (k === "enter") { e.preventDefault(); E.drawEnd(); }
-      else if (mod && k === "z") { e.preventDefault(); E.drawUndo && E.drawUndo(); }
+      if (E.drawKey && E.drawKey(k, mod)) e.preventDefault();
       return;
     }
     if (mod && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
@@ -731,56 +730,251 @@
     E.cutOnly = only;
     drawCut(cutWidget());
   }
-  /** Freehand drawing over the wallpaper: each stroke, closed on release, becomes one zone of the cutout. */
+  // ---------------- cutout assistance ----------------
+  // Light help that guesses what was meant: the line is pulled onto the nearest strong edge of the picture
+  // (a hand-drawn line running along the character's outline means « cut here »), then smoothed and lightened.
+  const ASSIST_KEY = "hikari.cutAssist";
+  const assistOn = () => { try { return localStorage.getItem(ASSIST_KEY) !== "0"; } catch { return true; } };
+  const setAssist = (v) => { try { localStorage.setItem(ASSIST_KEY, v ? "1" : "0"); } catch { } };
+  /** Edge strength of the wallpaper as it is on screen, 0 to 1, at a reduced size. Null when it cannot be read. */
+  function edgeMap() {
+    const snap = R.snapshot && R.snapshot(900);
+    if (!snap) return null;
+    try {
+      const c = snap, W = c.width, H = c.height;
+      const d = c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+      const G = new Float32Array(W * H);
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+        let m = 0;
+        for (let ch = 0; ch < 3; ch++) {
+          const at = (dx, dy) => d[((y + dy) * W + x + dx) * 4 + ch];
+          const gx = at(1, -1) + 2 * at(1, 0) + at(1, 1) - at(-1, -1) - 2 * at(-1, 0) - at(-1, 1);
+          const gy = at(-1, 1) + 2 * at(0, 1) + at(1, 1) - at(-1, -1) - 2 * at(0, -1) - at(1, -1);
+          m = Math.max(m, gx * gx + gy * gy);
+        }
+        G[y * W + x] = Math.sqrt(m);
+      }
+      // scale on the pixels that do have some edge (flat areas would drag it to zero)
+      const sample = []; for (let i = 0; i < G.length; i += 3) if (G[i] > 24) sample.push(G[i]);
+      if (sample.length < G.length / 3 / 500) return null; // a blank frame (nothing readable)
+      sample.sort((u, v) => u - v);
+      const top = Math.max(120, sample[Math.floor(sample.length * 0.7)]);
+      for (let i = 0; i < G.length; i++) G[i] = Math.min(1, G[i] / top);
+      return { G, W, H };
+    } catch { return null; }
+  }
+  /** pts: normalized [x, y] of a closed outline. Returns the assisted outline. */
+  function assist(pts, edges) {
+    const A = R.area.getBoundingClientRect(), AW = A.width, AH = A.height;
+    // evenly spaced points, in screen pixels
+    const src = pts.map(([x, y]) => [x * AW, y * AH]), P = [], step = 4;
+    for (let i = 0; i < src.length; i++) {
+      const a = src[i], b = src[(i + 1) % src.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (let t = 0; t < L; t += step) P.push([a[0] + ((b[0] - a[0]) * t) / L, a[1] + ((b[1] - a[1]) * t) / L]);
+    }
+    const n = P.length;
+    if (n < 6) return pts;
+    const at = (i) => P[((i % n) + n) % n];
+    if (edges) {
+      const sx = edges.W / AW, sy = edges.H / AH;
+      const g = (x, y) => {
+        x *= sx; y *= sy;
+        const x0 = Math.floor(x), y0 = Math.floor(y);
+        if (x0 < 0 || y0 < 0 || x0 >= edges.W - 1 || y0 >= edges.H - 1) return 0;
+        const fx = x - x0, fy = y - y0, G = edges.G, i = y0 * edges.W + x0;
+        return G[i] * (1 - fx) * (1 - fy) + G[i + 1] * fx * (1 - fy) + G[i + edges.W] * (1 - fx) * fy + G[i + edges.W + 1] * fx * fy;
+      };
+      const RAD = 16, off = new Float32Array(n), nrm = [];
+      for (let i = 0; i < n; i++) {
+        const a = at(i - 2), b = at(i + 2);
+        let nx = -(b[1] - a[1]), ny = b[0] - a[0];
+        const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l; nrm.push([nx, ny]);
+        let best = 0, bs = -1, bv = 0;
+        for (let t = -RAD; t <= RAD; t++) {
+          const v = g(P[i][0] + nx * t, P[i][1] + ny * t), sc = v - (Math.abs(t) / RAD) * 0.35;
+          if (sc > bs) { bs = sc; best = t; bv = v; }
+        }
+        // no clear edge nearby: the hand line is kept as it is
+        off[i] = bv > 0.32 ? best : NaN;
+      }
+      // neighbours agree: a jump of a single point to another edge is ignored
+      const o2 = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const w = []; for (let k = -3; k <= 3; k++) { const v = off[(i + k + n) % n]; w.push(isNaN(v) ? 0 : v); }
+        w.sort((u, v) => u - v); o2[i] = w[3];
+      }
+      for (let i = 0; i < n; i++) {
+        let sum = 0; for (let k = -2; k <= 2; k++) sum += o2[(i + k + n) % n];
+        const o = sum / 5;
+        P[i] = [P[i][0] + nrm[i][0] * o, P[i][1] + nrm[i][1] * o];
+      }
+    }
+    // smoothing: the trembles of the hand go away, the shape stays
+    let Q = P;
+    for (let pass = 0; pass < 2; pass++) Q = Q.map((_, i) => {
+      let x = 0, y = 0; for (let k = -2; k <= 2; k++) { const q = Q[(i + k + n) % n]; x += q[0]; y += q[1]; }
+      return [x / 5, y / 5];
+    });
+    // fewer points where the line is straight (Douglas-Peucker)
+    const keep = new Uint8Array(n); keep[0] = keep[n - 1] = 1;
+    const rdp = (i0, i1) => {
+      const a = Q[i0], b = Q[i1], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1;
+      let md = 0, mi = -1;
+      for (let i = i0 + 1; i < i1; i++) { const dd = Math.abs((Q[i][0] - a[0]) * dy - (Q[i][1] - a[1]) * dx) / L; if (dd > md) { md = dd; mi = i; } }
+      if (md > 0.9 && mi > 0) { keep[mi] = 1; rdp(i0, mi); rdp(mi, i1); }
+    };
+    rdp(0, n - 1);
+    return Q.filter((_, i) => keep[i]).map(([x, y]) => [clamp(x / AW, 0, 1), clamp(y / AH, 0, 1)]);
+  }
+
+  /** Drawing over the wallpaper. Drag: a freehand zone, closed on release. Click: points joined by lines,
+   *  closed on the first point, by double-click or Enter (drags in between add freehand bits to it). */
   function drawCut(w) {
     if (E.drawEnd) return;
     const r = R.area.getBoundingClientRect();
-    const ov = h(`<div id="ed-draw"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none"><g class="old"></g><path class="cur"/></svg><div class="ed-draw-tip">${ico("edit")}<span><b>Entoure ton personnage</b> en gardant le clic enfoncé · <b>Entrée</b> pour valider · <b>Échap</b> pour quitter</span></div></div>`);
+    const ov = h(`<div id="ed-draw"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none"><g class="old"></g><path class="cur"/><path class="band"/><path class="dots"/><path class="first"/></svg>
+      <div class="ed-draw-top"><span class="tx">${ico("edit")}<span><b>Glisse</b> pour tracer à main levée · <b>clique</b> pour poser des points, puis clique le premier point pour fermer · <b>Entrée</b> pour valider</span></span>
+      <label class="ed-assist" title="Lisse ton tracé et l'accroche aux contours du fond quand il passe tout près"><input type="checkbox"><i></i><span>Assistance</span></label></div>
+      <div class="ed-draw-tip"></div></div>`);
     Object.assign(ov.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
-    const path = $("path.cur", ov), old = $("g.old", ov);
+    const path = $("path.cur", ov), band = $("path.band", ov), dots = $("path.dots", ov), first = $("path.first", ov), old = $("g.old", ov);
+    const chk = $(".ed-assist input", ov);
+    chk.checked = assistOn();
+    chk.onchange = () => { setAssist(chk.checked); toast(chk.checked ? "Assistance activée : lissage et accroche aux contours" : "Assistance désactivée : ton tracé est gardé tel quel", chk.checked ? "sparkles" : "minus"); };
     // zones already traced, so you see what is cut while drawing the next one
     const showOld = () => { old.innerHTML = (w.p.shapes || []).map((z) => `<path d="${HW.cutPath(z)}"/>`).join(""); };
     showOld();
     ov.addEventListener("dragstart", (e) => e.preventDefault());
-    let pts = null, last = null;
+
+    const f = (v) => (v * 1000).toFixed(1);
     const norm = (e) => [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)];
-    const show = () => { path.setAttribute("d", pts && pts.length > 1 ? "M" + pts.map(([x, y]) => `${(x * 1000).toFixed(1)} ${(y * 1000).toFixed(1)}`).join("L") : ""); };
-    ov.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || e.target.closest(".ed-draw-tip")) return;
-      e.preventDefault(); e.stopPropagation();
-      ov.setPointerCapture(e.pointerId);
-      pts = [norm(e)]; last = [e.clientX, e.clientY]; show();
-    });
-    ov.addEventListener("pointermove", (e) => {
-      if (!pts) return;
-      // a point every few pixels: smooth enough, and the saved outline stays small
-      if (Math.hypot(e.clientX - last[0], e.clientY - last[1]) < 4) return;
-      last = [e.clientX, e.clientY]; pts.push(norm(e)); show();
-    });
-    const finish = () => {
-      if (!pts) return;
-      const z = pts; pts = null; show();
-      if (z.length < 6) return toast("Trace un contour un peu plus grand", "x");
+    const scr = (p) => [r.left + p[0] * r.width, r.top + p[1] * r.height];
+    let free = null;      // freehand zone being drawn
+    let poly = null;      // { pts, marks: indexes of clicked points }
+    let press = null;     // pointer held: { x, y, drag }
+    let hover = null;
+    const nearFirst = (e) => poly && poly.marks.length >= 3 && Math.hypot(e.clientX - scr(poly.pts[0])[0], e.clientY - scr(poly.pts[0])[1]) < 14;
+    const show = () => {
+      const line = free || (poly && poly.pts);
+      path.setAttribute("d", line && line.length > 1 ? "M" + line.map(([x, y]) => `${f(x)} ${f(y)}`).join("L") : "");
+      const lastP = poly && poly.pts[poly.pts.length - 1];
+      band.setAttribute("d", poly && hover && !press ? `M${f(lastP[0])} ${f(lastP[1])}L${f(hover[0])} ${f(hover[1])}` : "");
+      dots.setAttribute("d", poly ? poly.marks.map((i) => `M${f(poly.pts[i][0])} ${f(poly.pts[i][1])}l0 0`).join("") : "");
+      first.setAttribute("d", poly ? `M${f(poly.pts[0][0])} ${f(poly.pts[0][1])}l0 0` : "");
+      first.classList.toggle("near", !!(poly && hover && hover.near));
+    };
+    let warned = false;
+    const commit = (z) => {
+      if (z.length < 3) return toast("Il faut au moins trois points", "x");
+      const A = r.width * r.height;
+      let area = 0; for (let i = 0; i < z.length; i++) { const a = z[i], b = z[(i + 1) % z.length]; area += (a[0] * b[1] - b[0] * a[1]) * A; }
+      if (Math.abs(area / 2) < 150) return toast("Trace un contour un peu plus grand", "x");
+      let out = z;
+      if (chk.checked) {
+        const edges = edgeMap();
+        if (!edges && !warned) { warned = true; toast("Ce fond ne se lit pas : l'assistance lisse seulement ton tracé", "sparkles"); }
+        out = assist(z, edges);
+      }
       snapshot();
-      w.p.shapes = (w.p.shapes || []).concat([z.map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)])]);
+      w.p.shapes = (w.p.shapes || []).concat([out.map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)])]);
       changed(w, "full"); renderRight(); showOld(); count();
       toast("Zone ajoutée · Entrée pour valider, ou trace une autre zone", "check");
     };
+    const closePoly = () => {
+      if (!poly) return false;
+      const z = poly.pts; poly = null; show();
+      // a double-click leaves the same point twice
+      commit(z.filter((p, i) => i === 0 || Math.hypot((p[0] - z[i - 1][0]) * r.width, (p[1] - z[i - 1][1]) * r.height) > 3));
+      return true;
+    };
+
+    ov.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target.closest(".ed-draw-tip, .ed-draw-top")) return;
+      e.preventDefault(); e.stopPropagation();
+      ov.setPointerCapture(e.pointerId);
+      if (nearFirst(e)) { closePoly(); press = null; return; }
+      press = { x: e.clientX, y: e.clientY, drag: false, last: [e.clientX, e.clientY] };
+      show();
+    });
+    ov.addEventListener("pointermove", (e) => {
+      if (!press) {
+        if (poly) { hover = Object.assign(norm(e), { near: nearFirst(e) }); show(); }
+        return;
+      }
+      if (!press.drag && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) return;
+      if (!press.drag) {
+        press.drag = true;
+        if (poly) poly.pts.push(norm({ clientX: press.x, clientY: press.y }));
+        else free = [norm({ clientX: press.x, clientY: press.y })];
+      }
+      // a point every few pixels: smooth enough, and the saved outline stays small
+      if (Math.hypot(e.clientX - press.last[0], e.clientY - press.last[1]) < 4) return;
+      press.last = [e.clientX, e.clientY];
+      (poly ? poly.pts : free).push(norm(e));
+      show();
+    });
+    const up = (e) => {
+      if (!press) return;
+      const p = press; press = null;
+      if (!p.drag) {
+        // a click: one more point
+        const q = norm(e);
+        if (!poly) poly = { pts: [q], marks: [0] };
+        else { poly.pts.push(q); poly.marks.push(poly.pts.length - 1); }
+      } else if (free) { const z = free; free = null; commit(z); }
+      else if (poly) { poly.marks.push(poly.pts.length - 1); }
+      show();
+    };
+    ov.addEventListener("pointerup", up);
+    ov.addEventListener("pointercancel", () => { press = null; free = null; show(); });
+    ov.addEventListener("dblclick", (e) => { if (!e.target.closest(".ed-draw-tip, .ed-draw-top") && poly && poly.marks.length >= 3) closePoly(); });
+
     E.drawUndo = () => { if (!(w.p.shapes || []).length) return; snapshot(); w.p.shapes = w.p.shapes.slice(0, -1); changed(w, "full"); renderRight(); showOld(); count(); };
-    ov.addEventListener("pointerup", finish);
-    ov.addEventListener("pointercancel", finish);
+    /** Keys while drawing. Returns true when the key was used. */
+    E.drawKey = (k, mod) => {
+      if (k === "enter") { if (!closePoly()) E.drawEnd(); return true; }
+      if (k === "escape") { if (poly || free) { poly = free = null; show(); toast("Tracé en cours effacé", "minus"); } else E.drawEnd(); return true; }
+      if (k === "backspace" || (mod && k === "z")) {
+        if (poly) {
+          // back to the previous clicked point
+          poly.marks.pop();
+          if (!poly.marks.length) poly = null; else poly.pts.length = poly.marks[poly.marks.length - 1] + 1;
+          show();
+        } else if (mod) E.drawUndo();
+        return true;
+      }
+      return false;
+    };
     root.appendChild(ov);
-    const back = btn("Annuler la dernière", "reset", () => E.drawUndo && E.drawUndo());
-    const done = btn("Valider", "check", () => E.drawEnd && E.drawEnd(), "primary");
-    $(".ed-draw-tip", ov).append(back, done);
-    const count = () => { back.classList.toggle("dim", !(w.p.shapes || []).length); };
+    const back = btn("Annuler la dernière zone", "reset", () => E.drawUndo && E.drawUndo());
+    // every cutout of this wallpaper goes, the other widgets stay
+    const wipe = btn("Supprimer les découpes", "minus", () => {
+      const cs = list().filter((x) => x.type === "cutout" && ((x.p.shapes || []).length || x !== w));
+      if (!cs.length && !(w.p.shapes || []).length) return;
+      snapshot();
+      w.p.shapes = [];
+      const gone = new Set(list().filter((x) => x.type === "cutout" && x !== w).map((x) => x.id));
+      R.eng.list.splice(0, R.eng.list.length, ...list().filter((x) => !gone.has(x.id)));
+      gone.forEach((id) => R.eng.refresh(id));
+      changed(w, "full"); renderRight(); showOld(); count();
+      toast("Découpes supprimées · Ctrl+Z pour les récupérer", "minus");
+    }, "danger");
+    const done = btn("Valider", "check", () => { if (!closePoly()) E.drawEnd(); }, "primary");
+    $(".ed-draw-tip", ov).append(wipe, back, done);
+    const count = () => {
+      back.classList.toggle("dim", !(w.p.shapes || []).length);
+      wipe.classList.toggle("dim", !list().some((x) => x.type === "cutout" && (x.p.shapes || []).length));
+    };
     count();
     document.body.classList.add("ed-drawing");
     select([]);
     E.drawEnd = () => {
-      ov.remove(); document.body.classList.remove("ed-drawing"); E.drawEnd = E.drawUndo = null;
+      ov.remove(); document.body.classList.remove("ed-drawing"); E.drawEnd = E.drawUndo = E.drawKey = null;
+      // a cutout left empty is no use: it goes
+      if (!(w.p.shapes || []).length && list().includes(w)) { R.eng.list.splice(R.eng.list.indexOf(w), 1); R.eng.refresh(w.id); R.eng.restack(); }
       flushSave();
       if (E.cutOnly) { E.cutOnly = false; R.done(); return; }
+      if (!list().includes(w)) { select([]); renderLeft(); return; }
       select([w.id]); renderLeft();
       toast("Découpe enregistrée : monte un widget au-dessus d'elle dans « Calques » pour qu'il reste devant", "check");
     };

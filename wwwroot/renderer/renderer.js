@@ -96,11 +96,35 @@
     get screen() { return screenEl; },
     get area() { return wlayer; },
     get eng() { return engine; },
-    fit, call,
+    fit, call, snapshot,
     save: (list) => saveWidgets(list),
     done: () => { if (host) send({ t: "editDone" }); else send({ t: "editDone" }); },
     announce: () => { announceNeeds(); scheduleHits(); kick(); },
   };
+
+  /** The wallpaper exactly as it shows under the widget area, at most maxDim pixels wide or high (cutout assistance).
+   *  Null when it cannot be read (web wallpapers). */
+  function snapshot(maxDim) {
+    const L = layer;
+    if (!L || L.iframe) return null;
+    const src = L.img || L.video || L.media.querySelector("canvas");
+    if (!src) return null;
+    const a = wlayer.getBoundingClientRect(), er = src.getBoundingClientRect();
+    const nw = src.naturalWidth || src.videoWidth || src.width, nh = src.naturalHeight || src.videoHeight || src.height;
+    if (!nw || !nh || !a.width || !a.height) return null;
+    const k = Math.min(1, maxDim / Math.max(a.width, a.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(a.width * k); c.height = Math.round(a.height * k);
+    const cs = getComputedStyle(src), fitM = src.tagName === "CANVAS" ? "fill" : cs.objectFit;
+    let dw = er.width, dh = er.height;
+    if (fitM === "cover" || fitM === "contain") { const s = (fitM === "cover" ? Math.max : Math.min)(er.width / nw, er.height / nh); dw = nw * s; dh = nh * s; }
+    const pos = (cs.objectPosition || "50% 50%").split(" ").map((v) => (v.endsWith("%") ? parseFloat(v) / 100 : 0.5));
+    const dx = er.left + (er.width - dw) * pos[0], dy = er.top + (er.height - dh) * (pos[1] ?? 0.5);
+    try {
+      c.getContext("2d", { willReadFrequently: true }).drawImage(src, (dx - a.left) * k, (dy - a.top) * k, dw * k, dh * k);
+    } catch { return null; }
+    return c;
+  }
 
   // ---------- free area ----------
   // The host says how much of the screen the taskbar takes; widgets live in the rest. Nothing when it auto-hides.
@@ -453,6 +477,11 @@
     // media transform: parallax + ken burns + bass pulse
     if (layer.type !== "html") {
       let scale = 1, tx = 0, ty = 0;
+      const rest = 1 + (S.parallax > 0 ? S.parallax * 0.08 : 0) + (S.kenburns ? 0.06 : 0);
+      if (editing()) {
+        // while editing the camera holds still at its resting framing: what you place or cut stays where you put it
+        scale = rest;
+      } else {
       if (S.parallax > 0) {
         scale += S.parallax * 0.08;
         tx = -(mouse.x - 0.5) * S.parallax * 60;
@@ -464,11 +493,14 @@
         ty += Math.cos(clock * 0.027) * 14;
       }
       scale += a.bass * 0.035;
-      if (scale !== 1 || tx || ty) layer.media.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+      }
+      if (scale !== 1 || tx || ty || layer.mediaTf) {
+        const tf = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+        if (tf !== layer.mediaTf) { layer.media.style.transform = tf; layer.mediaTf = tf; }
+      }
       perfFrame(now, tx, ty);
       // Widgets pinned to the wallpaper follow the same motion, relative to the resting framing
       // (mouse centred, no beat) so the editor layout stays the reference.
-      const rest = 1 + (S.parallax > 0 ? S.parallax * 0.08 : 0) + (S.kenburns ? 0.06 : 0);
       engine.bg = editing() ? null : { s: scale / rest, tx, ty };
     } else engine.bg = null;
     engine.frame(dt);
