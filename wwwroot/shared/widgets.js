@@ -1686,7 +1686,7 @@
   // Freehand outlines drawn over the wallpaper (a character, a building…): every widget BELOW the cutout in the
   // layers is hidden inside them, as if it passed behind the picture. The engine does the masking (see Engine.restack).
   def("cutout", {
-    name: "Découpe", cat: "deco", icon: "image", desc: "Fait passer tes widgets derrière ton personnage",
+    name: "Découpe", cat: "deco", icon: "image", desc: "Fait passer tes widgets derrière ton personnage", noAdd: true,
     defaults: { shapes: [], soft: 0.5 },
     style: { bg: "none", pad: 0, enter: "none" },
     props: [

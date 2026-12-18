@@ -721,7 +721,7 @@ public sealed class WallpaperManager : IDisposable
     }
 
     /// <summary>Lifts one screen's wallpaper above everything so its widgets can be edited in place.</summary>
-    public async Task BeginDesktopEditAsync(string? monitorId, string? itemId = null)
+    public async Task BeginDesktopEditAsync(string? monitorId, string? itemId = null, bool cut = false)
     {
         monitorId ??= Screen.FromPoint(Cursor.Position).DeviceName;
         if (!_windows.TryGetValue(monitorId, out var w)) return;
@@ -732,7 +732,7 @@ public sealed class WallpaperManager : IDisposable
         var init = new JsonObject
         {
             ["itemId"] = item.Id, ["title"] = item.Title, ["own"] = item.Widgets != null,
-            ["widgets"] = Widgets.LayoutFor(item),
+            ["widgets"] = Widgets.LayoutFor(item), ["cut"] = cut,
         };
         await w.BeginEditAsync(init);
         UpdateHook();

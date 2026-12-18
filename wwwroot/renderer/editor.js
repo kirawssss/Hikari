@@ -44,6 +44,7 @@
     window.addEventListener("resize", onResize);
     onResize();
     renderBar(); renderLeft(); renderRight(); drawBoxes();
+    if (init.cut) { startCut(true); return; }
     if (E.mode === "desk") {
       try { const p = await R.call("wPresets", {}); if (Array.isArray(p)) { E.presets = p; if (E.left === "presets") renderLeft(); } } catch { }
       toast("Mode édition : déplace tes widgets directement sur l'écran", "sparkles");
@@ -522,6 +523,12 @@
       return;
     }
     if (typing) return;
+    if (E.drawEnd) {
+      // while drawing: Enter validates, Ctrl+Z takes back the last zone, nothing else
+      if (k === "enter") { e.preventDefault(); E.drawEnd(); }
+      else if (mod && k === "z") { e.preventDefault(); E.drawUndo && E.drawUndo(); }
+      return;
+    }
     if (mod && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (mod && k === "y") { e.preventDefault(); redo(); return; }
     if (mod && k === "a") { e.preventDefault(); select(list().map((w) => w.id)); return; }
@@ -697,19 +704,44 @@
     const box = h(`<div class="ec-cut"><div class="ec-note">${ico("edit")}<span><b>${n ? n + " zone" + (n > 1 ? "s" : "") + " tracée" + (n > 1 ? "s" : "") : "Aucune zone pour l'instant"}.</b> Trace le contour de ce qui doit passer devant tes widgets (ton personnage, un arbre…). Tu peux tracer plusieurs zones.</span></div><div class="ec-row"></div></div>`);
     const row = $(".ec-row", box);
     row.append(
-      btn(E.drawEnd ? "Terminer" : "Tracer une zone", E.drawEnd ? "check" : "edit", () => (E.drawEnd ? E.drawEnd() : drawCut(w)), "primary"),
+      btn("Tracer une zone", "edit", () => (E.mode === "studio" ? startCut(false) : drawCut(w)), "primary"),
       btn("Annuler la dernière", "reset", () => { if (!n) return; snapshot(); w.p.shapes = w.p.shapes.slice(0, -1); changed(w, "full"); renderRight(); }, n ? "" : "dim"),
       btn("Tout effacer", "minus", () => { if (!n) return; snapshot(); w.p.shapes = []; changed(w, "full"); renderRight(); }, n ? "danger" : "dim"),
     );
     return box;
   }
+  /** The cutout everything is drawn into: the highest one, or a new one on top of every widget. */
+  function cutWidget() {
+    const cs = list().filter((w) => w.type === "cutout");
+    if (cs.length) return cs[cs.length - 1];
+    snapshot();
+    const w = HW.newWidget("cutout", 0.06, 0.08);
+    list().push(w);
+    R.eng.refresh(w.id); R.eng.restack(); queueSave();
+    return w;
+  }
+  /** Drawing happens at full size on the desktop. From the studio, the desktop takes over for the time of the cut;
+   *  opened just for the cut, finishing closes the editor and everything is back as before. */
+  function startCut(only) {
+    if (E.mode === "studio") {
+      flushSave();
+      R.call("wEditDesktop", { itemId: E.itemId, cut: true }).catch((err) => toast(err.message, "x"));
+      return;
+    }
+    E.cutOnly = only;
+    drawCut(cutWidget());
+  }
   /** Freehand drawing over the wallpaper: each stroke, closed on release, becomes one zone of the cutout. */
   function drawCut(w) {
     if (E.drawEnd) return;
     const r = R.area.getBoundingClientRect();
-    const ov = h(`<div id="ed-draw"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none"><path/></svg><div class="ed-draw-tip">${ico("edit")}<span>Trace le contour en gardant le clic enfoncé, relâche pour fermer la zone. <b>Échap</b> ou « Terminer » quand tu as fini.</span></div></div>`);
+    const ov = h(`<div id="ed-draw"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none"><g class="old"></g><path class="cur"/></svg><div class="ed-draw-tip">${ico("edit")}<span><b>Entoure ton personnage</b> en gardant le clic enfoncé · <b>Entrée</b> pour valider · <b>Échap</b> pour quitter</span></div></div>`);
     Object.assign(ov.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
-    const path = $("path", ov);
+    const path = $("path.cur", ov), old = $("g.old", ov);
+    // zones already traced, so you see what is cut while drawing the next one
+    const showOld = () => { old.innerHTML = (w.p.shapes || []).map((z) => `<path d="${HW.cutPath(z)}"/>`).join(""); };
+    showOld();
+    ov.addEventListener("dragstart", (e) => e.preventDefault());
     let pts = null, last = null;
     const norm = (e) => [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)];
     const show = () => { path.setAttribute("d", pts && pts.length > 1 ? "M" + pts.map(([x, y]) => `${(x * 1000).toFixed(1)} ${(y * 1000).toFixed(1)}`).join("L") : ""); };
@@ -731,17 +763,27 @@
       if (z.length < 6) return toast("Trace un contour un peu plus grand", "x");
       snapshot();
       w.p.shapes = (w.p.shapes || []).concat([z.map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)])]);
-      changed(w, "full"); renderRight();
-      toast("Zone ajoutée : les widgets sous la découpe passent derrière", "check");
+      changed(w, "full"); renderRight(); showOld(); count();
+      toast("Zone ajoutée · Entrée pour valider, ou trace une autre zone", "check");
     };
+    E.drawUndo = () => { if (!(w.p.shapes || []).length) return; snapshot(); w.p.shapes = w.p.shapes.slice(0, -1); changed(w, "full"); renderRight(); showOld(); count(); };
     ov.addEventListener("pointerup", finish);
     ov.addEventListener("pointercancel", finish);
-    // under the panels (they float over the screen on the desktop), so « Terminer » stays reachable
-    root.insertBefore(ov, $("#ed-left", root));
-    const done = btn("Terminer", "check", () => E.drawEnd && E.drawEnd(), "primary");
-    $(".ed-draw-tip", ov).appendChild(done);
+    root.appendChild(ov);
+    const back = btn("Annuler la dernière", "reset", () => E.drawUndo && E.drawUndo());
+    const done = btn("Valider", "check", () => E.drawEnd && E.drawEnd(), "primary");
+    $(".ed-draw-tip", ov).append(back, done);
+    const count = () => { back.classList.toggle("dim", !(w.p.shapes || []).length); };
+    count();
     document.body.classList.add("ed-drawing");
-    E.drawEnd = () => { ov.remove(); document.body.classList.remove("ed-drawing"); E.drawEnd = null; renderRight(); };
+    select([]);
+    E.drawEnd = () => {
+      ov.remove(); document.body.classList.remove("ed-drawing"); E.drawEnd = E.drawUndo = null;
+      flushSave();
+      if (E.cutOnly) { E.cutOnly = false; R.done(); return; }
+      select([w.id]); renderLeft();
+      toast("Découpe enregistrée : monte un widget au-dessus d'elle dans « Calques » pour qu'il reste devant", "check");
+    };
     renderRight();
   }
 
@@ -776,6 +818,7 @@
         <button data-b="test" class="lbl ${E.test ? "on" : ""}" title="Essayer les boutons des widgets">${ico("play")}<span>Tester</span></button>
         <button data-b="clean" class="lbl" title="Voir le résultat sans les cadres">${ico("sparkles")}<span>Aperçu</span></button>
         <button data-b="panels" class="lbl ${E.panels ? "on" : ""}" title="Afficher / masquer les panneaux">${ico("open")}<span>Panneaux</span></button>
+        <button data-b="cut" class="lbl" title="Trace le contour de ton personnage : les widgets placés sous la découpe passent derrière">${ico("edit")}<span>Découpe</span></button>
       </div>
       <button data-b="help" class="ghost" title="Raccourcis">?</button>
       ${E.mode === "desk" ? `<button data-b="done" class="primary">${ico("check")}<span>Terminé</span></button>` : `<span class="eb-saved" title="Enregistré automatiquement">${ico("check")}</span>`}`;
@@ -789,6 +832,7 @@
       if (b === "panels") { E.panels = !E.panels; document.body.classList.toggle("ed-nopanels", !E.panels); renderBar(); onResize(); }
       if (b === "help") toast("Glisser : déplacer · Coins : agrandir · Rond du haut : tourner · Ctrl+Z annuler · Ctrl+D dupliquer · Suppr effacer · Maj+clic : plusieurs · Alt : sans aimant", "sparkles");
       if (b === "done") { flushSave(); R.done(); }
+      if (b === "cut") startCut(false);
     };
     renderBarState();
   }
@@ -831,7 +875,7 @@
       const s = E.q.trim().toLowerCase();
       for (const [cat, catName] of HW.CATS) {
         if (E.cat !== "all" && E.cat !== cat) continue;
-        const types = Object.values(T).filter((t) => t.cat === cat && (!s || (t.name + " " + t.desc).toLowerCase().includes(s)));
+        const types = Object.values(T).filter((t) => !t.noAdd && t.cat === cat && (!s || (t.name + " " + t.desc).toLowerCase().includes(s)));
         if (!types.length) continue;
         listEl.appendChild(h(`<div class="ec-sect">${esc(catName)}</div>`));
         for (const t of types) {

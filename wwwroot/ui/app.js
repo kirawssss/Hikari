@@ -1781,6 +1781,7 @@
     if (m.t === "needs") { frameFeeds.set(src, { feeds: m.feeds || [], audio: !!m.audio }); pushFeeds(); }
     else if (m.t === "host") {
       if (m.cmd === "wSave") { const it = libById(m.args.itemId); if (it) it.widgets = m.args.widgets; }
+      if (m.cmd === "wEditDesktop") m.args = Object.assign({ monitor: studio.monitor }, m.args || {});
       let reply;
       try { reply = { t: "reply", rid: m.rid, ok: true, data: await call(m.cmd, m.args || {}) }; }
       catch (err) { reply = { t: "reply", rid: m.rid, ok: false, error: err.message }; }
@@ -1813,7 +1814,13 @@
       try { await call("wEditDesktop", { monitor: studio.monitor, itemId: studio.itemId }); toast("Le bureau passe en mode édition : clique « Terminé » quand tu as fini", "ok", "sparkles"); }
       catch (err) { toast(err.message, "err", "x"); }
     };
-    tools.append(pick, desk);
+    // the cutout is drawn right on the desktop, at full size, then everything goes back as it was
+    const cut = h(`<button class="btn" title="Trace le contour de ton personnage : les widgets passent derrière">${icon("edit")}<span>Découpe</span></button>`);
+    cut.onclick = async () => {
+      try { await call("wEditDesktop", { monitor: studio.monitor, itemId: studio.itemId, cut: true }); }
+      catch (err) { toast(err.message, "err", "x"); }
+    };
+    tools.append(pick, cut, desk);
     el.appendChild(head);
     if (!it) { el.appendChild(h(`<div class="empty glass"><div><div class="big">${icon("sparkles")}</div><h3>Aucun fond</h3><p>Ajoute d'abord un fond d'écran pour y poser des widgets.</p></div></div>`)); return; }
     const box = h(`<div class="wd-studio glass"><iframe src="../renderer/renderer.html?studio=1" title="Éditeur de widgets" allow="autoplay"></iframe></div>`);

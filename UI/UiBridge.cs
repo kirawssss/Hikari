@@ -545,7 +545,7 @@ internal sealed class UiBridge : IDisposable
 
             case "wEditDesktop":
                 _mgr.EndDesktopEdit();
-                await _mgr.BeginDesktopEditAsync(Str(a, "monitor") is { Length: > 0 } mon ? mon : null, Str(a, "itemId") is { Length: > 0 } iid ? iid : null);
+                await _mgr.BeginDesktopEditAsync(Str(a, "monitor") is { Length: > 0 } mon ? mon : null, Str(a, "itemId") is { Length: > 0 } iid ? iid : null, Bool(a, "cut"));
                 return null;
 
             case "wEditEnd":
