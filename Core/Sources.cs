@@ -111,6 +111,35 @@ public sealed partial class Sources
         catch (Exception e) { Paths.Log($"Search {name}: {e.Message}"); return new SearchResult { Error = e.Message, Down = { name } }; }
     }
 
+    // Tags that must be on the picture: a loose word search mixes moods up (rain gave a racing car, minimalist a library).
+    private static readonly Dictionary<string, string> CoverTags = new()
+    {
+        ["anime"] = "+anime girls", ["rain"] = "+rain", ["nature"] = "+nature +landscape", ["cyberpunk"] = "+cyberpunk",
+        ["space"] = "+space +planet", ["night city"] = "+cityscape +night", ["ocean"] = "+sea +waves", ["fantasy"] = "+fantasy art +castle",
+        ["games"] = "+pixel art", ["minimalist"] = "+minimalism", ["sakura"] = "+cherry blossom", ["mountains"] = "+mountains +snow",
+        ["cars"] = "+car", ["lofi"] = "+lofi", ["sunset"] = "+sunset", ["dark"] = "+dark +forest",
+    };
+
+    /// <summary>Pictures for the mood cards of "Qu'est-ce qui te plaît ?": for each mood, the most-favourited wallpapers on
+    /// Wallhaven carrying its tags, best first (anime-style moods search the anime pictures). Empty when Wallhaven cannot be reached.</summary>
+    public async Task<List<string>> ThemeCoversAsync(string theme, CancellationToken ct)
+    {
+        var categories = theme is "anime" or "lofi" ? "010" : "110";
+        var q = CoverTags.TryGetValue(theme, out var tags) ? tags : theme;
+        var url = $"https://wallhaven.cc/api/v1/search?categories={categories}&purity=100&sorting=favorites&order=desc" +
+                  $"&atleast=1920x1080&ratios=landscape&q={Uri.EscapeDataString(q)}";
+        var list = new List<string>();
+        try
+        {
+            using var doc = await GetJson(url, null, ct);
+            foreach (var d in doc.RootElement.GetProperty("data").EnumerateArray().Take(6))
+                if (d.GetProperty("thumbs").TryGetProperty("large", out var l) && l.GetString() is { Length: > 0 } s) list.Add(s);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { Paths.Log($"Theme cover {theme}: {e.Message}"); }
+        return list;
+    }
+
     // ---------------- Wallhaven (anime) ----------------
     private async Task<SearchResult> Wallhaven(string q, int page, string orientation, string sort, string categories, CancellationToken ct)
     {

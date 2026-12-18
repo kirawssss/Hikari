@@ -496,8 +496,9 @@ body.ui-frozen *, body.ui-frozen *::before, body.ui-frozen *::after { animation-
 .themes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 6px 0 4px; }
 .theme { position: relative; height: 84px; border-radius: 16px; border: 2px solid transparent; background: var(--bg); color: #fff; font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; display: flex; align-items: flex-end; padding: 10px 12px; text-shadow: 0 1px 8px rgba(0, 0, 0, .7); transition: transform .3s var(--spring), border-color .2s, box-shadow .2s; overflow: hidden; }
 .theme::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, rgba(0, 0, 0, .45)); }
-.theme-art { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; transition: transform .6s var(--spring); }
-.theme:hover .theme-art { transform: scale(1.05); }
+.theme-pic { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 0; transition: opacity .5s ease, transform .6s var(--spring); pointer-events: none; }
+.theme-pic.in { opacity: 1; }
+.theme:hover .theme-pic { transform: scale(1.06); }
 .theme span { position: relative; z-index: 1; }
 .theme:hover { transform: translateY(-2px) scale(1.02); }
 .theme:focus-visible { outline: 2px solid #c4b5fd; outline-offset: 2px; }

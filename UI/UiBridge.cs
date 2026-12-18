@@ -355,6 +355,21 @@ internal sealed class UiBridge : IDisposable
                 return null;
             }
 
+            case "themeCovers":
+            {
+                // one picture per mood card, fetched together
+                var themes = a.TryGetProperty("themes", out var tl) && tl.ValueKind == JsonValueKind.Array
+                    ? tl.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).Take(24).ToList() : new List<string>();
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                var found = await Task.WhenAll(themes.Select(t => _sources.ThemeCoversAsync(t, cts.Token)));
+                // the same picture can top two moods: each card gets its best one not already shown on another card
+                var used = new HashSet<string>();
+                var covers = new Dictionary<string, string>();
+                for (int i = 0; i < themes.Count; i++)
+                    if (found[i].FirstOrDefault(u => !used.Contains(u)) is { } pick) { used.Add(pick); covers[themes[i]] = pick; }
+                return covers;
+            }
+
             case "tasteSeed":
                 // first launch: the themes the user picked
                 if (a.TryGetProperty("themes", out var th) && th.ValueKind == JsonValueKind.Array)

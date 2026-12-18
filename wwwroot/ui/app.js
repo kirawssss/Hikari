@@ -1956,6 +1956,7 @@
       line("Lancer avec Windows", "Hikari démarre discrètement près de l'horloge", toggle(S.startWithWindows, (v) => { S.startWithWindows = v; saveSettings(); })),
       line("Langue", "Langue de l'interface (redémarre la fenêtre)", seg([{ v: "auto", label: "Auto" }, { v: "fr", label: "Français" }, { v: "en", label: "English" }], (window.HikariI18n && HikariI18n.pref) || "auto", (v) => { S.language = v; if (window.HikariI18n) HikariI18n.set(v); saveSettings(); setTimeout(() => location.reload(), 450); })),
       line("Guide de démarrage", "Revoir la visite rapide de Hikari", (() => { const b = h(`<button class="btn">${icon("sparkles")}<span>Revoir le guide</span></button>`); b.onclick = () => startTour(); return b; })()),
+      line("Mes ambiances", "Rechoisir ce qui te plaît, pour guider « Pour toi »", (() => { const b = h(`<button class="btn">${icon("heart")}<span>Choisir mes ambiances</span></button>`); b.onclick = () => pickThemes(); return b; })()),
       line("Animations réduites", "Interface plus sobre, moins d'effets", toggle(S.reducedMotion, (v) => { S.reducedMotion = v; document.body.classList.toggle("reduced", v); applyUiBg(); saveSettings(); })),
       line("Fond de l'interface", "Graphe : des nœuds reliés qui suivent ta souris (clique dans le vide pour les disperser). Aurore : des nappes de couleur.", seg([{ v: "graph", label: "Graphe", icon: "globe" }, { v: "aurora", label: "Aurore", icon: "sparkles" }], S.uiBackground || "graph", (v) => { S.uiBackground = v; applyUiBg(); saveSettings(); })));
 
@@ -2218,8 +2219,22 @@
     const chosen = new Set();
     const m = modal(`<h2 style="display:flex;align-items:center;gap:10px">${icon("heart")}Qu'est-ce qui te plaît ?</h2>
       <div class="sub">Choisis au moins 3 ambiances : « Pour toi » partira de là, puis apprendra de ce que tu regardes. Tout reste sur ce PC.</div>
-      <div class="themes">${THEMES.map((t) => `<button class="theme" data-v="${esc(t.v)}" aria-pressed="false" style="--bg:${t.bg}">${(window.THEME_ART || {})[t.v] || ""}<span>${esc(t.label)}</span><i>${icon("check")}</i></button>`).join("")}</div>
+      <div class="themes">${THEMES.map((t) => `<button class="theme" data-v="${esc(t.v)}" aria-pressed="false" style="--bg:${t.bg}"><b class="theme-pic"></b><span>${esc(t.label)}</span><i>${icon("check")}</i></button>`).join("")}</div>
       <div class="actions"><button class="btn ghost" data-skip>Passer</button><button class="btn primary" data-go disabled>${icon("sparkles")}<span>Choisis encore 3</span></button></div>`, true);
+    // a real wallpaper from each mood, faded in over the card's colour once it has loaded (kept for next time)
+    const showCovers = (covers) => $$(".theme", m).forEach((b) => {
+      const url = covers && covers[b.dataset.v], pic = $(".theme-pic", b);
+      if (!url || !pic) return;
+      const img = new Image();
+      img.onload = () => { pic.style.backgroundImage = `url("${url.replace(/"/g, "%22")}")`; pic.classList.add("in"); };
+      img.src = url;
+    });
+    let cached = null;
+    try { cached = JSON.parse(localStorage.getItem("hikari.themeCovers") || "null"); } catch { }
+    if (cached) showCovers(cached);
+    else call("themeCovers", { themes: THEMES.map((t) => t.v) }).then((c) => {
+      if (c && Object.keys(c).length) { localStorage.setItem("hikari.themeCovers", JSON.stringify(c)); showCovers(c); }
+    }).catch(() => { });
     const go_ = $("[data-go]", m), lbl = $("span", go_);
     const update = () => { const left = 3 - chosen.size; go_.disabled = left > 0; lbl.textContent = left > 0 ? `Choisis encore ${left}` : "C'est parti"; };
     $$(".theme", m).forEach((b) => b.onclick = () => {
