@@ -57,7 +57,7 @@
     "Hikari a tout oublié": "Hikari forgot everything",
     "Tous les fonds d'écran en une seule recherche : wallhaven, UHDPaper, WallpapersCraft, WallpaperCave, Desktop Nexus, Wallpapers.com.": "Every wallpaper in one search: wallhaven, UHDPaper, WallpapersCraft, WallpaperCave, Desktop Nexus, Wallpapers.com.",
     "Tous les fonds animés en une seule recherche : MotionBGs, MoeWalls, DesktopHut, Wallpaper Waifu, LiveWallpapers4Free (et Pexels, Pixabay si tu as une clé).": "Every live wallpaper in one search: MotionBGs, MoeWalls, DesktopHut, Wallpaper Waifu, LiveWallpapers4Free (and Pexels, Pixabay if you have a key).",
-    "Les sites partenaires ont donné leur accord. Chaque fond indique d'où il vient.": "The partner sites gave their permission. Each wallpaper shows where it comes from.",
+    "Les sites partenaires ont donné leur accord.": "The partner sites gave their permission.",
     "Plus de 4 000 fonds animés jusqu'en 4K : anime, jeux, nature, films… Sans compte ni clé.": "Over 4,000 live wallpapers up to 4K: anime, games, nature, movies… No account, no key.",
     "Fonds 4K et versions téléphone : anime, jeux, science-fiction, paysages. Animés par Hikari.": "4K wallpapers with phone versions: anime, games, sci-fi, landscapes. Animated by Hikari.",
     "Des centaines de milliers de fonds de tous les genres, recadrés à la taille de ton écran. Animés par Hikari.": "Hundreds of thousands of wallpapers of every kind, cut to your screen size. Animated by Hikari.",

@@ -627,7 +627,6 @@
     motionbgs: "MotionBGs", moewalls: "MoeWalls", desktophut: "DesktopHut", wallpaperwaifu: "Wallpaper Waifu", livewallpapers4free: "LiveWallpapers4Free",
     uhdpaper: "UHDPaper", wallpaperscraft: "WallpapersCraft", wallpapercave: "WallpaperCave", desktopnexus: "Desktop Nexus", wallpaperscom: "Wallpapers.com",
   };
-  const creditOf = (it) => CREDIT[it.source] ? "Vient de " + CREDIT[it.source] : "";
   const TAGS = {
     motionbgs: ["anime", "games", "nature", "rain", "cyberpunk", "japan", "city", "night", "dark", "car", "space", "samurai", "sunset", "lofi"],
     allvideo: ["anime", "rain", "nature", "cyberpunk", "space", "games", "city", "night", "car", "fantasy", "sunset", "japan", "ocean", "dark"],
@@ -798,7 +797,8 @@
     if (tagsOf(d).length) el.appendChild(chips);
 
     el.appendChild(h(`<div id="results"></div>`));
-    el.appendChild(h(`<div class="note">${d.source === "foryou" ? "Hikari apprend de ce que tu regardes, sur ce PC uniquement. Rien n'est envoyé. Tu peux tout effacer dans les réglages." : d.source === "wallhaven" || d.source === "wallgeneral" ? "Images : wallhaven.cc (filtre tout public actif)" : d.source === "allvideo" || d.source === "allimage" ? "Les sites partenaires ont donné leur accord. Chaque fond indique d'où il vient." : CREDIT[d.source] ? `${d.kind === "image" ? "Fonds d'écran" : "Fonds animés"} fournis par ${CREDIT[d.source]}, avec leur accord` : d.source === "pexels" ? "Vidéos fournies par Pexels" : d.source === "pixabay" ? "Vidéos fournies par Pixabay" : "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }"}</div>`));
+    const note = d.source === "foryou" ? "Hikari apprend de ce que tu regardes, sur ce PC uniquement. Rien n'est envoyé. Tu peux tout effacer dans les réglages." : d.source === "catalog" ? "Format d'un catalogue : liste JSON de { title, url, thumb, type, tags }" : "";
+    if (note) el.appendChild(h(`<div class="note">${note}</div>`));
     if (d.items.length) renderResults(true); else renderResults();
   };
 
@@ -931,7 +931,7 @@
         ${inLib ? `<span class="badge ok">${icon("check")}Téléchargé</span>` : ""}
         ${it.via && st.discover.source === "foryou" ? `<span class="badge" title="Thème : ${esc(it.via)}">${icon("heart")}${esc(it.via)}</span>` : ""}
       </div>
-      <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(creditOf(it) || it.author || it.source)}</small></div>
+      <div class="meta"><div class="t"><b>${esc(it.title)}</b></div>
         <div class="acts">
           ${inLib ? "" : `<button class="btn sm icon" data-act="dl" title="Ajouter à la bibliothèque">${icon("download")}</button>`}
           <button class="btn sm primary" data-act="apply">${icon("play", "fill")}<span>Appliquer</span></button>
@@ -1022,7 +1022,7 @@
   function openLightbox(it, card) {
     const wrap = h(`<div class="modal-wrap"><div class="modal glass wide" style="padding:16px;gap:12px">
       <div style="position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:${it.width && it.height ? it.width + "/" + it.height : "16/9"};margin:0 auto;width:min(100%, calc(64vh * ${it.width && it.height ? it.width + " / " + it.height : "16 / 9"}))"></div>
-      <div class="row-line"><div class="lbl"><b>${esc(it.title)}</b><small>${esc([creditOf(it) || it.author, resLabel(it.width, it.height), it.width && it.height ? it.width + "×" + it.height : ""].filter(Boolean).join(" · "))}</small></div>
+      <div class="row-line"><div class="lbl"><b>${esc(it.title)}</b><small>${esc([resLabel(it.width, it.height), it.width && it.height ? it.width + "×" + it.height : ""].filter(Boolean).join(" · "))}</small></div>
       <div style="display:flex;gap:8px">${it.page ? `<button class="btn" data-a="src">${icon("external")}<span>Source</span></button>` : ""}
       <button class="btn" data-a="dl">${icon("download")}<span>Bibliothèque</span></button>
       <button class="btn primary" data-a="apply">${icon("play", "fill")}<span>Appliquer sur ${esc(targetLabel())}</span></button></div></div></div></div>`);
@@ -1405,7 +1405,7 @@
       <div class="thumb"></div><div class="shade"></div><div class="sheen"></div><div class="rim"></div>
       <div class="badges"><span class="badge">${icon(TYPE_ICON[it.type])}${TYPE_LABEL[it.type]}</span>${live.length ? `<span class="badge live">${esc(live.map((m) => m.name.replace("Écran ", "É")).join(" · "))}</span>` : ""}</div>
       <button class="fav ${it.favorite ? "on" : ""}" data-act="fav" title="Favori">${icon("heart")}</button>
-      <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(it.source === "builtin" ? "Hikari · temps réel" : it.source === "local" ? "Importé" : it.source === "wallhaven" ? "Anime · wallhaven" : it.source === "wallgeneral" ? "Fond d'écran · wallhaven" : creditOf(it) || it.source)}${it.sizeBytes ? " · " + fmtBytes(it.sizeBytes) : ""}</small></div>
+      <div class="meta"><div class="t"><b>${esc(it.title)}</b><small>${esc(it.source === "builtin" ? "Hikari · temps réel" : it.source === "local" ? "Importé" : it.type === "video" ? "Vidéo" : it.type === "image" ? "Image" : "Fond d'écran")}${it.sizeBytes ? " · " + fmtBytes(it.sizeBytes) : ""}</small></div>
         <div class="acts"><button class="btn sm icon" data-act="edit" title="Personnaliser">${icon("sliders")}</button><button class="btn sm primary" data-act="apply">${icon("play", "fill")}<span>Appliquer</span></button></div></div></div>`);
     const th = $(".thumb", c);
     th.setAttribute("style", itemThumbStyle(it));
