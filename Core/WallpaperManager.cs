@@ -28,8 +28,11 @@ public sealed class WallpaperManager : IDisposable
     private HashSet<string> _uiFeeds = new();
     private bool _uiAudio;
     private readonly MouseHook _hook;
-    private WallpaperWindow? _pressWin, _hoverWin;
-    private long _lastHover;
+    private WallpaperWindow? _hoverWin;
+    private volatile HitZone? _pressZone;
+    private volatile bool _hoverOn;
+    private long _hoverPos;
+    private int _hoverQueued;
 
     private readonly Dictionary<string, WallpaperWindow> _windows = new();
     private readonly HashSet<string> _gamePaused = new();
@@ -140,6 +143,7 @@ public sealed class WallpaperManager : IDisposable
         // a screen plugged in while paused (manually or by a game) or covered starts in the same state as the others
         if (_occlusion != null) { _occlusion.Evaluate(allowHide: false); ApplyHidden(); }
         await ApplyPauseAsync();
+        UpdateHook(); // screen bounds may have moved: refresh the clickable zones the hook reads
         StateChanged?.Invoke();
     }
 
@@ -740,52 +744,79 @@ public sealed class WallpaperManager : IDisposable
         foreach (var w in _windows.Values.Where(x => x.Editing)) w.EndEdit();
     }
 
-    private void UpdateHook() =>
-        _hook.Enable(_windows.Values.Any(w => !w.Editing && !w.IsPausedSurface && w.Hits.Count > 0));
+    /// <summary>Clickable areas of one surface, frozen so the hook thread can read them without touching UI objects.</summary>
+    private sealed record HitZone(WallpaperWindow W, System.Drawing.Rectangle Bounds, System.Drawing.Rectangle[] Rects);
+    private volatile HitZone[] _zones = Array.Empty<HitZone>();
 
+    private void UpdateHook()
+    {
+        _zones = _windows.Values.Where(w => !w.Editing && !w.IsPausedSurface && w.Hits.Count > 0)
+            .Select(w => new HitZone(w, w.Bounds2, w.Hits.ToArray())).ToArray();
+        _hook.Enable(_zones.Length > 0);
+    }
+
+    /// <summary>Safe on any thread: reads only the frozen zones.</summary>
     private (WallpaperWindow w, int x, int y)? HitTest(int x, int y)
     {
-        foreach (var w in _windows.Values)
+        foreach (var z in _zones)
         {
-            if (w.Editing || w.IsPausedSurface || w.Hits.Count == 0) continue;
-            var b = w.Bounds2;
-            if (!b.Contains(x, y)) continue;
-            int rx = x - b.X, ry = y - b.Y;
-            foreach (var r in w.Hits) if (r.Contains(rx, ry)) return (w, rx, ry);
+            if (!z.Bounds.Contains(x, y)) continue;
+            int rx = x - z.Bounds.X, ry = y - z.Bounds.Y;
+            foreach (var r in z.Rects) if (r.Contains(rx, ry)) return (z.W, rx, ry);
         }
         return null;
     }
 
+    /// <summary>Hands a message to a surface from the hook thread without waiting for the UI thread.</summary>
+    private void PostLater(WallpaperWindow w, string json) => _dispatcher.BeginInvoke(DispatcherPriority.Input, () => w.Post(json));
+
     private static string Pt(string t, int x, int y, int d = 0) => $"{{\"t\":\"{t}\",\"x\":{x},\"y\":{y},\"d\":{d}}}";
 
+    // Called on the hook thread, while Windows holds the mouse of the whole PC: only quick checks here,
+    // everything else is handed to the UI thread.
     private bool OnMouse(MouseHook.Kind kind, int x, int y, int wheel)
     {
         if (kind == MouseHook.Kind.Up)
         {
-            var pw = _pressWin;
-            _pressWin = null;
-            if (pw != null) { var b = pw.Bounds2; pw.Post(Pt("click", x - b.X, y - b.Y)); }
+            var pz = _pressZone;
+            _pressZone = null;
+            if (pz != null) PostLater(pz.W, Pt("click", x - pz.Bounds.X, y - pz.Bounds.Y));
             return true;
         }
-        var hit = HitTest(x, y);
         if (kind == MouseHook.Kind.Move)
         {
-            if (hit is { } hv && MouseHook.IsDesktopAt(x, y))
-            {
-                var now = Environment.TickCount64;
-                if (now - _lastHover < 30 && _hoverWin == hv.w) return false;
-                _lastHover = now;
-                if (_hoverWin != null && _hoverWin != hv.w) _hoverWin.Post(Pt("hover", -1, -1));
-                _hoverWin = hv.w;
-                hv.w.Post(Pt("hover", hv.x, hv.y));
-            }
-            else if (_hoverWin != null) { _hoverWin.Post(Pt("hover", -1, -1)); _hoverWin = null; }
+            // hover only matters over a widget (or when leaving one): the rest of the screen costs a few rectangle checks
+            if (HitTest(x, y) == null && !_hoverOn) return false;
+            System.Threading.Interlocked.Exchange(ref _hoverPos, ((long)x << 32) | (uint)y);
+            // one pending update at a time, it reads the latest position: a fast mouse never queues work
+            if (System.Threading.Interlocked.Exchange(ref _hoverQueued, 1) == 0) _dispatcher.BeginInvoke(DispatcherPriority.Input, Hover);
             return false;
         }
-        if (hit is not { } h || !MouseHook.IsDesktopAt(x, y)) return false;
-        if (kind == MouseHook.Kind.Down) { _pressWin = h.w; h.w.Post(Pt("press", h.x, h.y)); return true; }
-        if (kind == MouseHook.Kind.Wheel) { h.w.Post(Pt("wheel", h.x, h.y, wheel)); return true; }
+        if (HitTest(x, y) is not { } h || !MouseHook.IsDesktopAt(x, y)) return false;
+        if (kind == MouseHook.Kind.Down)
+        {
+            _pressZone = _zones.FirstOrDefault(z => z.W == h.w);
+            PostLater(h.w, Pt("press", h.x, h.y));
+            return true;
+        }
+        if (kind == MouseHook.Kind.Wheel) { PostLater(h.w, Pt("wheel", h.x, h.y, wheel)); return true; }
         return false;
+    }
+
+    /// <summary>UI thread: hover state from the latest cursor position.</summary>
+    private void Hover()
+    {
+        System.Threading.Interlocked.Exchange(ref _hoverQueued, 0);
+        long pos = System.Threading.Interlocked.Read(ref _hoverPos);
+        int x = (int)(pos >> 32), y = (int)pos;
+        if (HitTest(x, y) is { } hv && MouseHook.IsDesktopAt(x, y))
+        {
+            if (_hoverWin != null && _hoverWin != hv.w) _hoverWin.Post(Pt("hover", -1, -1));
+            _hoverWin = hv.w; _hoverOn = true;
+            hv.w.Post(Pt("hover", hv.x, hv.y));
+        }
+        else if (_hoverWin != null) { _hoverWin.Post(Pt("hover", -1, -1)); _hoverWin = null; _hoverOn = false; }
+        else _hoverOn = false;
     }
 
     public void Dispose()
