@@ -325,6 +325,8 @@
       { v: "kanji", label: "Kanji", s: { font: "Shippori Mincho", weight: 700 } },
       { v: "words", label: "En lettres", s: { font: "Playfair Display", weight: 600, align: "left" } },
       { v: "binary", label: "Binaire", s: { color: "#a5f3fc", glow: 0.4, glowColor: "#22d3ee" } },
+      { v: "capsule", label: "Capsule", s: { font: "Outfit", weight: 500 } },
+      { v: "sunset", label: "Rétro 80", s: { font: "Audiowide", weight: 400, color: "#fde047", color2: "#f472b6", gradAngle: 180, glow: 0.35, glowColor: "#f472b6" } },
     ],
     defaults: { variant: "minimal", h24: true, seconds: false, blink: true, date: false, tz: "", label: "", vertical: false },
     style: { weight: 300, tshadow: 0.45 },
@@ -338,7 +340,7 @@
       { k: "tz", l: "Fuseau horaire", t: "select", o: tzOptions },
       { k: "label", l: "Légende", t: "text", ph: "ex. Tokyo, Maison…" },
     ],
-    mount(inst) { inst.c.innerHTML = `<div class="ck"></div>${P(inst).label ? `<div class="sub cap gt">${esc(P(inst).label)}</div>` : ""}<div class="sub dt gt"></div>`; inst.st.last = ""; },
+    mount(inst) { inst.c.innerHTML = `<div class="ck"></div>${variant(inst) === "sunset" ? '<div class="grid80"></div>' : ""}${P(inst).label ? `<div class="sub cap gt">${esc(P(inst).label)}</div>` : ""}<div class="sub dt gt"></div>`; inst.st.last = ""; },
     tick(inst) {
       const p = P(inst), v = variant(inst), t = tparts(p.tz), x = hm(t, p);
       const box = inst.c.firstChild;
@@ -348,6 +350,8 @@
       if (v === "flip") return flipUpdate(inst, box, [x.H, x.M].concat(sec ? [x.S] : []), p.h24 === false ? x.ap : "");
       if (v === "minimal" || v === "neon" || v === "outline") html = `<span class="gt big">${x.H}${colon}${x.M}${sec ? `<small>${colon}${x.S}</small>` : ""}</span>${p.h24 === false ? `<span class="ap">${x.ap}</span>` : ""}`;
       else if (v === "split") html = `<span class="gt big"><b>${x.H}</b><i>${x.M}</i>${sec ? `<sup>${x.S}</sup>` : ""}</span>`;
+      else if (v === "capsule") html = `<span class="cpl"><span class="gt big">${x.H}${colon}${x.M}${sec ? `<small>${colon}${x.S}</small>` : ""}${p.h24 === false ? `<span class="ap">${x.ap}</span>` : ""}</span><i style="--f:${((t.s + 1) / 60).toFixed(3)}"></i></span>`;
+      else if (v === "sunset") html = `<span class="gt big">${x.H}${colon}${x.M}${sec ? `<small>${colon}${x.S}</small>` : ""}</span>`;
       else if (v === "terminal") html = `<span class="gt big">&gt; ${x.H}${colon}${x.M}${sec ? colon + x.S : ""}<span class="cur">█</span></span>`;
       else if (v === "lcd") html = seg7(x.H + ":" + x.M + (sec ? ":" + x.S : ""));
       else if (v === "dots") html = dotMatrix(x.H + ":" + x.M + (sec ? ":" + x.S : ""));
@@ -387,7 +391,7 @@
   // ---------- ANALOG ----------
   def("analog", {
     name: "Horloge à aiguilles", cat: "time", icon: "clock", desc: "Classique, néon, romaine, orbites…", every: 1000,
-    variants: [{ v: "classic", label: "Classique" }, { v: "minimal", label: "Minimal" }, { v: "neon", label: "Néon", s: { glow: 0.8, glowColor: "#c084fc" } }, { v: "roman", label: "Romaine", s: { font: "Cinzel" } }, { v: "dots", label: "Points" }, { v: "orbit", label: "Orbites" }],
+    variants: [{ v: "classic", label: "Classique" }, { v: "minimal", label: "Minimal" }, { v: "neon", label: "Néon", s: { glow: 0.8, glowColor: "#c084fc" } }, { v: "roman", label: "Romaine", s: { font: "Cinzel" } }, { v: "dots", label: "Points" }, { v: "orbit", label: "Orbites" }, { v: "bauhaus", label: "Bauhaus", s: { bg: "none" } }],
     defaults: { variant: "classic", seconds: true, smooth: true, numbers: "quarters", tz: "" },
     style: { ...GLASS, radius: 30, pad: 0.7 },
     props: [
@@ -402,6 +406,7 @@
       const p = P(inst), v = variant(inst);
       let face = "";
       if (v === "orbit") face = `<circle r="88" class="trk"/><circle r="66" class="trk"/><circle r="44" class="trk"/>`;
+      else if (v === "bauhaus") face = `<circle r="94" class="bh-face"/><circle cy="-74" r="7" class="bh-12"/><rect x="66" y="-4" width="16" height="8" rx="4" class="bh-3"/><path d="M-8 70 L8 70 L0 82 Z" class="bh-6"/><circle cx="-74" r="4" class="bh-9"/>`;
       else {
         for (let i = 0; i < 60; i++) {
           const a = (i / 60) * Math.PI * 2, big = i % 5 === 0;
@@ -440,7 +445,7 @@
   const arc = (r, f) => { const c = 2 * Math.PI * r; return `stroke-dasharray="${(c * clamp(f, 0, 1)).toFixed(1)} ${c.toFixed(1)}"`; };
   def("rings", {
     name: "Horloge anneaux", cat: "time", icon: "clock", desc: "Heures, minutes et secondes en anneaux", every: 1000,
-    variants: [{ v: "bold", label: "Épais" }, { v: "thin", label: "Fin" }, { v: "dual", label: "Double" }],
+    variants: [{ v: "bold", label: "Épais" }, { v: "thin", label: "Fin" }, { v: "dual", label: "Double" }, { v: "glow", label: "Lumineux", s: { accent: "#f472b6", color2: "#22d3ee" } }],
     defaults: { variant: "bold", center: true, tz: "" },
     style: { color2: "", accent: "#f472b6" },
     props: [{ k: "variant", t: "variants" }, { k: "center", l: "Heure au centre", t: "toggle" }, { k: "tz", l: "Fuseau horaire", t: "select", o: tzOptions }],
@@ -462,7 +467,7 @@
   // ---------- WORLD CLOCK ----------
   def("worldclock", {
     name: "Horloges du monde", cat: "time", icon: "globe", desc: "Plusieurs villes d'un coup d'œil", every: 1000,
-    variants: [{ v: "list", label: "Liste" }, { v: "cards", label: "Cartes" }, { v: "compact", label: "Compact" }],
+    variants: [{ v: "list", label: "Liste" }, { v: "cards", label: "Cartes" }, { v: "compact", label: "Compact" }, { v: "daynight", label: "Jour / nuit" }],
     defaults: { variant: "list", zones: "Tokyo | Asia/Tokyo\nNew York | America/New_York\nLa Réunion | Indian/Reunion", h24: true },
     style: { ...GLASS, align: "left", weight: 500 },
     props: [{ k: "variant", t: "variants" }, { k: "zones", l: "Villes (Nom | fuseau)", t: "area", rows: 4, hint: "Fuseaux au format IANA : Europe/Paris, Asia/Tokyo, America/New_York…" }, { k: "h24", l: "Format 24 h", t: "toggle" }],
@@ -474,6 +479,7 @@
         const t = tparts(tz || ""), x = hm(t, p);
         const diff = Math.round(((Date.UTC(t.Y, t.M, t.D, t.h, t.m) - Date.UTC(here.getFullYear(), here.getMonth(), here.getDate(), here.getHours(), here.getMinutes())) / 3600000) * 2) / 2;
         const night = t.h < 6 || t.h >= 20;
+        if (p.variant === "daynight") return `<div class="row dn"><span class="nm">${esc(name)}<small>${diff === 0 ? "ici" : (diff > 0 ? "+" : "") + String(diff).replace(".", ",") + " h"}</small></span><div class="dnb"><i style="left:${(((t.h * 60 + t.m) / 1440) * 100).toFixed(2)}%" class="${night ? "n" : ""}"></i></div><b class="gt">${x.H}:${x.M}${p.h24 === false ? `<small> ${x.ap}</small>` : ""}</b></div>`;
         return `<div class="row"><span class="nm">${esc(name)}<small>${diff === 0 ? "ici" : (diff > 0 ? "+" : "") + String(diff).replace(".", ",") + " h"}${night ? " · nuit" : ""}</small></span><b class="gt">${x.H}:${x.M}${p.h24 === false ? `<small> ${x.ap}</small>` : ""}</b></div>`;
       }).join("");
     },
@@ -482,7 +488,7 @@
   // ---------- DATE ----------
   def("date", {
     name: "Date", cat: "time", icon: "clock", desc: "Ligne, grand jour, éphéméride, japonais…", every: 1000,
-    variants: [{ v: "line", label: "Ligne" }, { v: "big", label: "Grand jour" }, { v: "page", label: "Éphéméride" }, { v: "pill", label: "Pastille" }, { v: "jp", label: "Japonais", s: { font: "Shippori Mincho" } }],
+    variants: [{ v: "line", label: "Ligne" }, { v: "big", label: "Grand jour" }, { v: "page", label: "Éphéméride" }, { v: "pill", label: "Pastille" }, { v: "jp", label: "Japonais", s: { font: "Shippori Mincho" } }, { v: "stamp", label: "Tampon", s: { font: "Bebas Neue", weight: 400, accent: "#f472b6" } }],
     defaults: { variant: "line", year: false, tz: "" },
     style: { weight: 500 },
     props: [{ k: "variant", t: "variants" }, { k: "year", l: "Afficher l'année", t: "toggle" }, { k: "tz", l: "Fuseau horaire", t: "select", o: tzOptions }],
@@ -498,6 +504,7 @@
       else if (v === "big") html = `<div class="d-big"><b class="gt">${t.D}</b><div><span class="gt">${DAYS[t.wd]}</span><small class="gt">${MONTHS[t.M]}${Y}</small></div></div>`;
       else if (v === "page") html = `<div class="d-page"><div class="top">${MONTHS[t.M]}${Y}</div><b>${t.D}</b><span>${DAYS[t.wd]}</span></div>`;
       else if (v === "pill") html = `<span class="d-pill"><i>${DAYS[t.wd].slice(0, 3)}</i><b class="gt">${t.D}</b><i>${MONTHS[t.M].slice(0, 4).replace(/\.$/, "")}</i></span>`;
+      else if (v === "stamp") html = `<div class="d-stamp"><small>${DAYS[t.wd]}</small><b>${t.D}</b><small>${MONTHS[t.M]}${Y}</small></div>`;
       else html = `<span class="gt vert">${kanji(t.M + 1)}月${kanji(t.D)}日<small>${JP_DAYS[t.wd]}</small></span>`;
       inst.c.innerHTML = html;
     },
@@ -506,7 +513,7 @@
   // ---------- CALENDAR ----------
   def("calendar", {
     name: "Calendrier", cat: "time", icon: "clock", desc: "Le mois en cours, aujourd'hui en surbrillance", every: 60000,
-    variants: [{ v: "grid", label: "Grille" }, { v: "minimal", label: "Minimal" }, { v: "bold", label: "Bulles" }],
+    variants: [{ v: "grid", label: "Grille" }, { v: "minimal", label: "Minimal" }, { v: "bold", label: "Bulles" }, { v: "week", label: "Semaine" }],
     defaults: { variant: "grid", weekends: true, others: true },
     style: { ...GLASS, weight: 500, size: 0.8 },
     props: [{ k: "variant", t: "variants" }, { k: "weekends", l: "Week-ends en couleur", t: "toggle" }, { k: "others", l: "Jours des autres mois", t: "toggle" }],
@@ -515,6 +522,12 @@
       const p = P(inst), t = tparts(), key = t.Y + "-" + t.M + "-" + t.D + p.weekends + p.others;
       if (key === inst.st.k) return;
       inst.st.k = key;
+      if (variant(inst) === "week") {
+        const mon = new Date(t.Y, t.M, t.D - ((t.wd + 6) % 7));
+        const L = (window.HIKARI_DATES && HIKARI_DATES.weekLetters) || ["L", "M", "M", "J", "V", "S", "D"];
+        inst.c.innerHTML = `<div class="cal-wk"><div class="cal-h gt">${MONTHS[t.M]} <small>${t.Y}</small></div><div class="wk">${L.map((l, i) => { const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i); const today = d.getDate() === t.D && d.getMonth() === t.M; return `<div class="${today ? "today" : ""} ${p.weekends && i >= 5 ? "we" : ""} ${d < new Date(t.Y, t.M, t.D) ? "past" : ""}"><u>${l}</u><b>${d.getDate()}</b></div>`; }).join("")}</div></div>`;
+        return;
+      }
       const first = new Date(t.Y, t.M, 1), startDow = (first.getDay() + 6) % 7, dim = new Date(t.Y, t.M + 1, 0).getDate(), prevDim = new Date(t.Y, t.M, 0).getDate();
       let cells = "";
       for (let i = 0; i < 42; i++) {
@@ -530,7 +543,7 @@
   const nextNewYear = () => `${new Date().getFullYear() + 1}-01-01T00:00`;
   def("countdown", {
     name: "Compte à rebours", cat: "time", icon: "flag", desc: "Jusqu'à un anniversaire, une sortie, les vacances…", every: 1000,
-    variants: [{ v: "blocks", label: "Blocs" }, { v: "text", label: "Texte" }, { v: "big", label: "Énorme", s: { font: "Bebas Neue", weight: 400 } }],
+    variants: [{ v: "blocks", label: "Blocs" }, { v: "text", label: "Texte" }, { v: "big", label: "Énorme", s: { font: "Bebas Neue", weight: 400 } }, { v: "pill", label: "Pastille" }],
     defaults: { variant: "blocks", target: "", label: "Nouvel an", done: "C'est le jour J !", seconds: true },
     style: { weight: 600 },
     props: [{ k: "variant", t: "variants" }, { k: "label", l: "Événement", t: "text" }, { k: "target", l: "Date et heure", t: "datetime" }, { k: "seconds", l: "Secondes", t: "toggle" }, { k: "done", l: "Message une fois arrivé", t: "text" }],
@@ -543,6 +556,7 @@
       const d = Math.floor(ms / 86400000), h = Math.floor(ms / 3600000) % 24, m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60;
       const lbl = p.label ? `<div class="sub gt">${esc(p.label)}</div>` : "";
       if (v === "blocks") inst.c.innerHTML = `${lbl}<div class="cd-b">${[[d, "jours"], [h, "heures"], [m, "min"]].concat(p.seconds ? [[s, "sec"]] : []).map(([n, l]) => `<div><b class="gt">${pad2(n)}</b><small>${l}</small></div>`).join("")}</div>`;
+      else if (v === "pill") inst.c.innerHTML = `<span class="cd-pill"><i>${esc(p.label || "J")}</i><b class="gt">${d ? `J-${d}` : `${pad2(h)}:${pad2(m)}`}</b><small>${d ? `${h} h ${pad2(m)}` : p.seconds ? pad2(s) + " s" : "min"}</small></span>`;
       else if (v === "big") inst.c.innerHTML = `<div class="gt cd-big">J-${d}</div>${lbl}<div class="sub gt">${pad2(h)}:${pad2(m)}${p.seconds ? ":" + pad2(s) : ""}</div>`;
       else inst.c.innerHTML = `<span class="gt">${d ? `${d} jour${d > 1 ? "s" : ""}, ` : ""}${h} h ${pad2(m)}${p.seconds ? ` min ${pad2(s)} s` : ""} avant ${esc(p.label || "l'événement")}</span>`;
     },
@@ -559,7 +573,7 @@
   }
   def("progress", {
     name: "Progression du temps", cat: "time", icon: "clock", desc: "Où en est la journée, la semaine, l'année", every: 10000,
-    variants: [{ v: "bar", label: "Barre" }, { v: "ring", label: "Anneau" }, { v: "battery", label: "Batterie" }, { v: "text", label: "Texte" }],
+    variants: [{ v: "bar", label: "Barre" }, { v: "ring", label: "Anneau" }, { v: "battery", label: "Batterie" }, { v: "text", label: "Texte" }, { v: "dots", label: "Grille de points" }],
     defaults: { variant: "bar", period: "year", decimals: false },
     style: { weight: 500 },
     props: [{ k: "variant", t: "variants" }, { k: "period", l: "Période", t: "select", o: [["day", "Journée"], ["week", "Semaine"], ["month", "Mois"], ["year", "Année"]] }, { k: "decimals", l: "Décimales", t: "toggle" }],
@@ -568,6 +582,18 @@
       const pct = (f * 100).toFixed(p.decimals ? 2 : 0).replace(".", ",") + " %";
       if (v === "bar") inst.c.innerHTML = `<div class="pg"><div class="pg-h"><span class="gt">${esc(l)}</span><b class="gt">${pct}</b></div><div class="bar"><i style="width:${f * 100}%"></i></div></div>`;
       else if (v === "ring") inst.c.innerHTML = `<div class="rg sm"><svg viewBox="-100 -100 200 200"><circle r="80" class="bg" stroke-width="16"/><circle r="80" class="fg r0" stroke-width="16" transform="rotate(-90)" ${arc(80, f)}/></svg><div class="ctr gt">${pct}<small>${esc(l)}</small></div></div>`;
+      else if (v === "dots") {
+        // one dot per hour / day of the period: the ones behind are filled, the current one breathes
+        const n = new Date(), per = p.period;
+        const total = per === "day" ? 24 : per === "week" ? 7 : per === "month" ? new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate() : Math.round((new Date(n.getFullYear() + 1, 0, 1) - new Date(n.getFullYear(), 0, 1)) / 86400000);
+        const done = Math.min(total - 1, Math.floor(f * total)), cols = per === "day" ? 12 : per === "year" ? 30 : 7;
+        const key = per + total + done + pct;
+        if (key === inst.st.dk) return;
+        inst.st.dk = key;
+        let dots = "";
+        for (let i = 0; i < total; i++) dots += `<i class="${i < done ? "on" : i === done ? "now" : ""}"></i>`;
+        inst.c.innerHTML = `<div class="pg-dots"><div class="pg-h"><span class="gt">${esc(l)}</span><b class="gt">${pct}</b></div><div class="dg ${per}" style="grid-template-columns:repeat(${cols},1fr)">${dots}</div></div>`;
+      }
       else if (v === "battery") inst.c.innerHTML = `<div class="batt"><div class="cell"><i style="width:${f * 100}%"></i><span>${pct}</span></div><div class="nub"></div></div><div class="sub gt">${esc(l)}</div>`;
       else inst.c.innerHTML = `<span class="gt">${esc(l)} : ${pct}</span>`;
     },
@@ -576,7 +602,7 @@
   // ---------- GREETING ----------
   def("greeting", {
     name: "Salutation", cat: "text", icon: "sparkles", desc: "« Bonsoir, … » selon l'heure", every: 30000,
-    variants: [{ v: "simple", label: "Simple" }, { v: "big", label: "Grand", s: { font: "Syne", weight: 800 } }, { v: "jp", label: "Japonais", s: { font: "Zen Maru Gothic", weight: 700 } }],
+    variants: [{ v: "simple", label: "Simple" }, { v: "big", label: "Grand", s: { font: "Syne", weight: 800 } }, { v: "jp", label: "Japonais", s: { font: "Zen Maru Gothic", weight: 700 } }, { v: "sky", label: "Ciel", s: { font: "Fredoka", weight: 600 } }],
     defaults: { variant: "simple", name: "", sub: true },
     style: { weight: 500, align: "left" },
     props: [{ k: "variant", t: "variants" }, { k: "name", l: "Prénom ou pseudo", t: "text", ph: "Facultatif" }, { k: "sub", l: "Petite ligne en dessous", t: "toggle" }],
@@ -585,6 +611,14 @@
       const g = v === "jp" ? greetJp(t.h) : greetFr(t.h);
       const name = p.name ? (v === "jp" ? "、" + esc(p.name) + "さん" : ", " + esc(p.name)) : "";
       const sub = v === "jp" ? `${kanji(t.M + 1)}月${kanji(t.D)}日 ${JP_DAYS[t.wd]}` : `On est ${DAYS[t.wd]} ${t.D} ${MONTHS[t.M]}`;
+      if (v === "sky") {
+        // the sun or the moon of the moment beside the greeting; redrawn only when something changes (keeps its animation)
+        const day = t.h >= 7 && t.h < 19, key = g + name + sub + day + p.sub;
+        if (key === inst.st.k) return;
+        inst.st.k = key;
+        inst.c.innerHTML = `<div class="g-sky">${wxIcon(0, day)}<div><div class="gt g-main">${g}${name}</div>${p.sub ? `<div class="sub gt">${sub}</div>` : ""}</div></div>`;
+        return;
+      }
       inst.c.innerHTML = `<div class="gt g-main">${g}${name}</div>${p.sub ? `<div class="sub gt">${sub}</div>` : ""}`;
     },
   });
@@ -592,12 +626,21 @@
   // ---------- MOON ----------
   def("moon", {
     name: "Phase de lune", cat: "sky", icon: "sun", desc: "La lune de ce soir, calculée en direct", every: 600000,
-    variants: [{ v: "real", label: "Réaliste" }, { v: "line", label: "Trait" }, { v: "glow", label: "Halo", s: { glow: 1, glowColor: "#fef3c7" } }],
+    variants: [{ v: "real", label: "Réaliste" }, { v: "line", label: "Trait" }, { v: "glow", label: "Halo", s: { glow: 1, glowColor: "#fef3c7" } }, { v: "week", label: "7 nuits" }],
     defaults: { variant: "real", name: true, pct: true },
     style: { weight: 500, size: 0.9 },
     props: [{ k: "variant", t: "variants" }, { k: "name", l: "Nom de la phase", t: "toggle" }, { k: "pct", l: "Pourcentage éclairé", t: "toggle" }],
     tick(inst) {
       const p = P(inst), v = variant(inst), m = moonPhase();
+      if (v === "week") {
+        // tonight and the six next nights, at 22 h
+        const base = new Date(); base.setHours(22, 0, 0, 0);
+        inst.c.innerHTML = `<div class="moon-wk">${Array.from({ length: 7 }, (_, i) => {
+          const d = new Date(base.getTime() + i * 86400000), mm = moonPhase(d);
+          return `<div class="${i ? "" : "now"}"><svg viewBox="-56 -56 112 112"><circle r="50" class="dark"/><path d="${moonPath(mm.f)}" class="lit"/></svg><small>${i ? DAYS[d.getDay()].slice(0, 3) : "ce soir"}</small>${p.pct ? `<i>${Math.round(mm.illum * 100)}%</i>` : ""}</div>`;
+        }).join("")}</div>${p.name ? `<div class="sub gt">${m.name}</div>` : ""}`;
+        return;
+      }
       const lit = `<path d="${moonPath(m.f)}" class="lit"/>`;
       const svg = v === "line"
         ? `<svg class="moon" viewBox="-56 -56 112 112"><circle r="50" class="ring"/>${lit}</svg>`
@@ -610,7 +653,7 @@
   // ---------- WORD OF THE DAY ----------
   def("word", {
     name: "Mot japonais du jour", cat: "text", icon: "book", desc: "Un mot, sa lecture et sa traduction", every: 60000,
-    variants: [{ v: "card", label: "Carte" }, { v: "minimal", label: "Minimal" }, { v: "vertical", label: "Vertical" }],
+    variants: [{ v: "card", label: "Carte" }, { v: "minimal", label: "Minimal" }, { v: "vertical", label: "Vertical" }, { v: "hanko", label: "Sceau", s: { bg: "none" } }],
     defaults: { variant: "card", kana: true, romaji: true },
     style: { font: "Shippori Mincho", weight: 700, ...GLASS },
     props: [{ k: "variant", t: "variants" }, { k: "kana", l: "Lecture en kana", t: "toggle" }, { k: "romaji", l: "Romaji", t: "toggle" }],
@@ -618,14 +661,15 @@
       const p = P(inst), v = variant(inst), t = tparts();
       const day = Math.floor(Date.UTC(t.Y, t.M, t.D) / 86400000);
       const [jp, kana, ro, fr] = WORDS[day % WORDS.length];
-      inst.c.innerHTML = `<div class="wd ${v === "vertical" ? "vert" : ""}"><div class="jp gt">${jp}</div>${p.kana && kana !== jp ? `<div class="kana">${kana}</div>` : ""}${p.romaji ? `<div class="ro">${ro}</div>` : ""}<div class="fr">${esc(fr)}</div></div>`;
+      if (v === "hanko") { inst.c.innerHTML = `<div class="wd-hk"><div class="seal ${jp.length > 2 ? "long" : ""}"><span>${jp}</span></div><div class="txt">${p.kana && kana !== jp ? `<div class="kana">${kana}</div>` : ""}${p.romaji ? `<div class="ro">${ro}</div>` : ""}<div class="fr gt">${esc(fr)}</div></div></div>`; return; }
+      inst.c.innerHTML =`<div class="wd ${v === "vertical" ? "vert" : ""}"><div class="jp gt">${jp}</div>${p.kana && kana !== jp ? `<div class="kana">${kana}</div>` : ""}${p.romaji ? `<div class="ro">${ro}</div>` : ""}<div class="fr">${esc(fr)}</div></div>`;
     },
   });
 
   // ---------- QUOTE ----------
   def("quote", {
     name: "Citation", cat: "text", icon: "book", desc: "Proverbes japonais ou tes propres phrases", every: 1000,
-    variants: [{ v: "elegant", label: "Élégant", s: { font: "Cormorant Garamond", italic: true, weight: 600 } }, { v: "minimal", label: "Minimal" }, { v: "card", label: "Carte", s: GLASS }, { v: "vertical", label: "Vertical jp", s: { font: "Shippori Mincho" } }],
+    variants: [{ v: "elegant", label: "Élégant", s: { font: "Cormorant Garamond", italic: true, weight: 600 } }, { v: "minimal", label: "Minimal" }, { v: "card", label: "Carte", s: GLASS }, { v: "vertical", label: "Vertical jp", s: { font: "Shippori Mincho" } }, { v: "bubble", label: "Bulle", s: { font: "Fredoka", weight: 500, tshadow: 0 } }],
     defaults: { variant: "elegant", source: "builtin", custom: "", every: 30, width: 26, jp: true },
     style: { weight: 500 },
     props: [
@@ -646,7 +690,7 @@
       if (inst.st.i === i && inst.st.v === v) return;
       inst.st.i = i; inst.st.v = v;
       const [jp, fr, who] = list[i];
-      inst.c.innerHTML = `<div class="qt ${v === "vertical" ? "vert" : ""}" style="${v === "vertical" ? "" : `width:${p.width || 26}em`}">${v === "elegant" ? '<span class="qm gt">“</span>' : ""}${p.jp && jp ? `<div class="jp gt">${jp}</div>` : ""}<div class="tx gt">${esc(fr)}</div>${who ? `<div class="who">— ${esc(who)}</div>` : ""}</div>`;
+      inst.c.innerHTML = `<div class="qt ${v === "vertical" ? "vert" : v === "bubble" ? "bubble" : ""}" style="${v === "vertical" ? "" : `width:${p.width || 26}em`}">${v === "elegant" ? '<span class="qm gt">“</span>' : ""}${p.jp && jp ? `<div class="jp gt">${jp}</div>` : ""}<div class="tx gt">${esc(fr)}</div>${who ? `<div class="who">— ${esc(who)}</div>` : ""}</div>`;
       inst.c.firstChild.classList.add("fadein");
     },
   });
@@ -681,14 +725,14 @@
   }
   def("text", {
     name: "Texte libre", cat: "text", icon: "edit", desc: "N'importe quel texte, avec des infos en direct : {time}, {title}…", every: 1000,
-    variants: [{ v: "plain", label: "Normal" }, { v: "typewriter", label: "Machine à écrire", s: { font: "JetBrains Mono" } }, { v: "marquee", label: "Défilant" }, { v: "shimmer", label: "Reflet" }, { v: "wave", label: "Vague" }, { v: "glitch", label: "Glitch", s: { font: "Rubik Glitch", weight: 400 } }, { v: "vertical", label: "Vertical", s: { font: "Shippori Mincho" } }],
+    variants: [{ v: "plain", label: "Normal" }, { v: "typewriter", label: "Machine à écrire", s: { font: "JetBrains Mono" } }, { v: "marquee", label: "Défilant" }, { v: "shimmer", label: "Reflet" }, { v: "wave", label: "Vague" }, { v: "glitch", label: "Glitch", s: { font: "Rubik Glitch", weight: 400 } }, { v: "vertical", label: "Vertical", s: { font: "Shippori Mincho" } }, { v: "aurora", label: "Aurore", s: { font: "Syne", weight: 800 } }, { v: "echo", label: "Écho", s: { font: "Unbounded", weight: 800 } }],
     defaults: { variant: "plain", text: "光 Hikari", width: 0, speed: 1, city: "Paris" },
     style: { weight: 700, size: 2 },
     props: [
       { k: "variant", t: "variants" },
       { k: "text", l: "Texte", t: "area", rows: 3, tokens: true },
       { k: "width", l: "Largeur (0 = automatique)", t: "range", min: 0, max: 80, step: 1, f: "em0" },
-      { k: "speed", l: "Vitesse de l'effet", t: "range", min: 0.2, max: 3, step: 0.05, f: "x", show: (p) => ["typewriter", "marquee", "shimmer", "wave"].includes(p.variant) },
+      { k: "speed", l: "Vitesse de l'effet", t: "range", min: 0.2, max: 3, step: 0.05, f: "x", show: (p) => ["typewriter", "marquee", "shimmer", "wave", "aurora"].includes(p.variant) },
       { k: "city", l: "Ville pour {temp} et {weather}", t: "text", show: (p) => /\{(temp|weather|city)\}/.test(p.text || "") },
     ],
     feeds: (p) => tokenFeeds(p.text || "", p.city),
@@ -719,6 +763,8 @@
       else if (v === "shimmer") inst.c.innerHTML = `<span class="shim" style="${w}animation-duration:${(3 / sp).toFixed(2)}s">${lines}</span>`;
       else if (v === "glitch") inst.c.innerHTML = `<span class="gt glitch" data-t="${esc(txt)}" style="${w}">${lines}</span>`;
       else if (v === "vertical") inst.c.innerHTML = `<span class="gt vert">${lines}</span>`;
+      else if (v === "aurora") inst.c.innerHTML = `<span class="aur" style="${w}${p.width ? "display:inline-block;white-space:normal;" : ""}animation-duration:${(7 / sp).toFixed(2)}s">${lines}</span>`;
+      else if (v === "echo") inst.c.innerHTML = `<span class="echo" data-t="${esc(txt)}" style="${w}"><span class="gt">${lines}</span></span>`;
       else inst.c.innerHTML = `<span class="gt" style="${w}${p.width ? "display:inline-block;white-space:normal" : ""}">${lines}</span>`;
     },
   });
@@ -733,6 +779,7 @@
       { v: "card", label: "Carte", s: GLASS }, { v: "bar", label: "Lecteur", s: GLASS }, { v: "pill", label: "Île", s: { bg: "solid", bgColor: "#000000", bgAlpha: 0.75, radius: 3, pad: 0.45 } },
       { v: "minimal", label: "Minimal", s: { align: "left" } }, { v: "vinyl", label: "Vinyle" }, { v: "cover", label: "Pochette" },
       { v: "ticker", label: "Défilant" }, { v: "poster", label: "Affiche", s: { font: "Anton", weight: 400, upper: true, align: "left" } },
+      { v: "cassette", label: "Cassette", s: { font: "Permanent Marker", weight: 400, align: "center" } },
     ],
     defaults: { variant: "card", controls: true, progress: true, hideIdle: false, idleText: "Rien en lecture", width: 22 },
     style: { weight: 600, accentAuto: "cover", align: "left" },
@@ -740,7 +787,7 @@
       { k: "variant", t: "variants" },
       { k: "controls", l: "Boutons lecture", t: "toggle" },
       { k: "progress", l: "Barre de progression", t: "toggle" },
-      { k: "width", l: "Largeur", t: "range", min: 12, max: 50, step: 1, f: "em", show: (p) => ["card", "bar", "ticker", "poster", "minimal"].includes(p.variant) },
+      { k: "width", l: "Largeur", t: "range", min: 12, max: 50, step: 1, f: "em", show: (p) => ["card", "bar", "ticker", "poster", "minimal", "cassette"].includes(p.variant) },
       { k: "hideIdle", l: "Cacher quand rien ne joue", t: "toggle" },
       { k: "idleText", l: "Texte quand rien ne joue", t: "text", show: (p) => !p.hideIdle },
       { t: "hint", html: "Fonctionne avec Spotify, les navigateurs (YouTube, Deezer, SoundCloud…) et toute appli qui affiche la musique dans Windows." },
@@ -767,7 +814,8 @@
         else if (v === "minimal") html = `<div class="np min" ${W}>${t}${ar}${pr}${ctl}</div>`;
         else if (v === "vinyl") html = `<div class="np vinyl"><div class="disc ${m.playing ? "spin" : ""}">${m.cover ? `<div class="lbl" style="background-image:url('${m.cover}')"></div>` : '<div class="lbl"></div>'}</div><div class="arm ${m.playing ? "on" : ""}"></div><div class="info">${t}${ar}${pr}${ctl}</div></div>`;
         else if (v === "cover") html = `<div class="np big">${m.cover ? `<div class="glowc" style="background-image:url('${m.cover}')"></div>` : ""}${coverHtml(m)}<div class="info">${t}${ar}${pr}${ctl}</div></div>`;
-        else if (v === "ticker") html = `<div class="np tick" ${W}><span class="note">${ico("music")}</span><div class="mq"><span class="gt">${esc(m.title)} — ${esc(m.artist)}&emsp;&emsp;&emsp;${esc(m.title)} — ${esc(m.artist)}&emsp;&emsp;&emsp;</span></div></div>`;
+        else if (v === "cassette") html = `<div class="np cass" ${W}><div class="tape"><div class="lbl" style="${m.cover ? `--cv:url('${m.cover}')` : ""}"><div class="tt">${esc(m.title)}</div><div class="ar">${esc(m.artist)}</div></div><div class="win"><i class="reel ${m.playing ? "spin" : ""}"></i><i class="band"></i><i class="reel ${m.playing ? "spin" : ""}"></i></div><div class="foot"></div></div>${pr}${ctl}</div>`;
+        else if (v === "ticker") html =`<div class="np tick" ${W}><span class="note">${ico("music")}</span><div class="mq"><span class="gt">${esc(m.title)} — ${esc(m.artist)}&emsp;&emsp;&emsp;${esc(m.title)} — ${esc(m.artist)}&emsp;&emsp;&emsp;</span></div></div>`;
         else html = `<div class="np poster" ${W}><div class="ar">${esc(m.artist)}</div><div class="tt gt">${esc(m.title)}</div>${pr}${ctl}</div>`;
         inst.c.innerHTML = html;
         const mq = inst.c.querySelector(".mq > span");
@@ -784,7 +832,7 @@
 
   def("controls", {
     name: "Télécommande", cat: "music", icon: "play", desc: "Précédent, lecture, suivant et volume, cliquables", interactive: true,
-    variants: [{ v: "glass", label: "Verre" }, { v: "minimal", label: "Minimal" }, { v: "big", label: "Gros bouton" }, { v: "vertical", label: "Vertical" }],
+    variants: [{ v: "glass", label: "Verre" }, { v: "minimal", label: "Minimal" }, { v: "big", label: "Gros bouton" }, { v: "vertical", label: "Vertical" }, { v: "capsule", label: "Capsule" }],
     defaults: { variant: "glass", volume: false },
     style: { accentAuto: "cover" },
     props: [{ k: "variant", t: "variants" }, { k: "volume", l: "Boutons de volume", t: "toggle" }],
@@ -798,7 +846,7 @@
 
   def("cover", {
     name: "Pochette", cat: "music", icon: "image", desc: "La pochette du titre en cours, en grand", feeds: () => ["media"],
-    variants: [{ v: "square", label: "Carrée" }, { v: "round", label: "Ronde" }, { v: "vinyl", label: "Vinyle" }, { v: "glow", label: "Halo" }, { v: "polaroid", label: "Polaroïd", s: { font: "Caveat", weight: 600 } }, { v: "tilt", label: "3D" }],
+    variants: [{ v: "square", label: "Carrée" }, { v: "round", label: "Ronde" }, { v: "vinyl", label: "Vinyle" }, { v: "glow", label: "Halo" }, { v: "polaroid", label: "Polaroïd", s: { font: "Caveat", weight: 600 } }, { v: "tilt", label: "3D" }, { v: "cd", label: "CD" }],
     defaults: { variant: "glow", size: 10, hideIdle: true, caption: true },
     props: [{ k: "variant", t: "variants" }, { k: "size", l: "Taille", t: "range", min: 4, max: 30, step: 0.5, f: "em" }, { k: "caption", l: "Titre sous la pochette", t: "toggle", show: (p) => p.variant === "polaroid" }, { k: "hideIdle", l: "Cacher quand rien ne joue", t: "toggle" }],
     mount(inst) { inst.st.k = ""; this.data(inst); },
@@ -811,6 +859,7 @@
       const st = `width:${p.size}em;height:${p.size}em;`;
       const img = m.cover ? `background-image:url('${m.cover}')` : "";
       if (v === "vinyl") inst.c.innerHTML = `<div class="np vinyl solo"><div class="disc ${m.playing ? "spin" : ""}" style="${st}"><div class="lbl" style="${img}"></div></div></div>`;
+      else if (v === "cd") inst.c.innerHTML = `<div class="cdw"><div class="cd ${m.playing ? "spin" : ""}" style="${st}${img}"></div></div>`;
       else if (v === "polaroid") inst.c.innerHTML = `<div class="pola"><div class="cv" style="${st}${img}"></div>${p.caption ? `<div class="cap">${esc(m.title || "")}</div>` : ""}</div>`;
       else inst.c.innerHTML = `<div class="cvw v-${v}">${v === "glow" && m.cover ? `<div class="glowc" style="${img}"></div>` : ""}<div class="cv ${m.cover ? "" : "none"}" style="${st}${img}">${m.cover ? "" : ico("music")}</div></div>`;
     },
@@ -818,7 +867,7 @@
 
   def("trackbar", {
     name: "Progression du titre", cat: "music", icon: "music", desc: "Barre et temps du morceau en cours", every: 250, feeds: () => ["media"],
-    variants: [{ v: "line", label: "Fine" }, { v: "thick", label: "Épaisse" }, { v: "dots", label: "Points" }, { v: "wave", label: "Onde" }],
+    variants: [{ v: "line", label: "Fine" }, { v: "thick", label: "Épaisse" }, { v: "dots", label: "Points" }, { v: "wave", label: "Onde" }, { v: "laser", label: "Laser" }],
     defaults: { variant: "line", width: 24, times: true },
     style: { accentAuto: "cover", weight: 500, size: 0.8 },
     props: [{ k: "variant", t: "variants" }, { k: "width", l: "Largeur", t: "range", min: 8, max: 80, step: 1, f: "em" }, { k: "times", l: "Afficher les temps", t: "toggle" }],
@@ -830,7 +879,7 @@
     tick(inst) {
       const m = inst.eng.D.media || {}, pos = inst.eng.mediaPos(), dur = num(m.duration), f = dur > 0 ? clamp(pos / dur, 0, 1) : 0, v = variant(inst);
       const tr = inst.c.querySelector(".track");
-      if (v === "line" || v === "thick") tr.firstChild.style.width = f * 100 + "%";
+      if (v === "line" || v === "thick" || v === "laser") tr.firstChild.style.width = f * 100 + "%";
       else [...tr.children].forEach((b, i, a) => b.classList.toggle("on", i / a.length < f));
       const ps = inst.c.querySelector(".pos"), ds = inst.c.querySelector(".dur");
       if (ps) ps.textContent = m.active ? fmtDur(pos) : "–:––";
@@ -844,6 +893,7 @@
     variants: [
       { v: "karaoke", label: "Karaoké" }, { v: "fill", label: "Remplissage", s: { weight: 800 } }, { v: "single", label: "Une ligne" },
       { v: "kinetic", label: "Mot à mot", s: { font: "Syne", weight: 800 } }, { v: "subtitle", label: "Sous-titres", s: { bg: "solid", bgColor: "#000000", bgAlpha: 0.55, radius: 0.5, pad: 0.6 } },
+      { v: "typing", label: "Machine à écrire", s: { font: "JetBrains Mono", weight: 600, size: 1.1 } },
     ],
     defaults: { variant: "karaoke", lines: 5, offset: 0, width: 34, hideNone: false, showTitle: false },
     style: { weight: 700, size: 1.4, accentAuto: "cover" },
@@ -857,7 +907,7 @@
       { t: "hint", html: "Paroles synchronisées gratuites (LRCLIB). Tu peux aussi déposer tes propres fichiers .lrc dans le dossier des paroles.", action: ["wLyricsFolder", "Ouvrir le dossier des paroles"] },
     ],
     feeds: () => ["media", "lyrics"],
-    frame: (p) => p.variant === "fill" || p.variant === "karaoke",
+    frame: (p) => p.variant === "fill" || p.variant === "karaoke" || p.variant === "typing",
     mount(inst) { inst.st.key = ""; inst.st.idx = -2; },
     // A media update (position, play/pause…) must NOT rebuild the lyrics: only a new track or new lyrics do (see key).
     data(inst) { this.tick(inst); },
@@ -910,6 +960,7 @@
             c.innerHTML = words.map((w2, i) => `<span class="kw" data-i="${i}">${esc(w2)}</span>`).join(" ");
             inst.st.words = words.length;
           } else if (v === "fill") c.innerHTML = `<span class="fl" data-t="${esc(text)}">${esc(text)}</span>`;
+          else if (v === "typing") { c.innerHTML = `<span class="gt ty"></span><span class="cur">▍</span>`; inst.st.tyFull = text; inst.st.tyN = -1; }
           else c.innerHTML = `<span class="gt">${esc(text)}</span>`;
           c.classList.remove("in"); void c.offsetWidth; c.classList.add("in");
           const n = inst.c.querySelector(".ly-next");
@@ -920,10 +971,15 @@
         const shown = Math.ceil(f * (inst.st.words || 1) * 1.15 + 0.01);
         inst.c.querySelectorAll(".kw").forEach((e, i) => e.classList.toggle("on", i < shown));
       }
+      if (v === "typing") {
+        // typed along with the line: finished a little before the next one starts
+        const full = inst.st.tyFull || "", n = L.synced ? Math.ceil(clamp(f * 1.35, 0, 1) * full.length) : full.length;
+        if (n !== inst.st.tyN) { inst.st.tyN = n; const e = inst.c.querySelector(".ty"); if (e) e.textContent = full.slice(0, n); }
+      }
     },
     onFrame(inst) {
       // follow the music every frame so a line changes exactly on time (the 1 s tick alone lags)
-      if (variant(inst) === "karaoke") { this.tick(inst); return; }
+      if (variant(inst) === "karaoke" || variant(inst) === "typing") { this.tick(inst); return; }
       if (variant(inst) !== "fill") return;
       this.tick(inst);
       const fl = inst.c.querySelector(".fl");
@@ -941,7 +997,7 @@
   // ---------- VISUALIZER ----------
   def("visualizer", {
     name: "Visualiseur", cat: "sound", icon: "music", desc: "Spectre de la musique : barres, anneau, onde, blob…", audio: () => true, frame: () => true,
-    variants: [{ v: "bars", label: "Barres" }, { v: "mirror", label: "Miroir" }, { v: "ring", label: "Anneau" }, { v: "wave", label: "Onde" }, { v: "dots", label: "Points" }, { v: "blob", label: "Blob" }, { v: "line", label: "Ligne" }, { v: "circle", label: "Cercle" }],
+    variants: [{ v: "bars", label: "Barres" }, { v: "mirror", label: "Miroir" }, { v: "ring", label: "Anneau" }, { v: "wave", label: "Onde" }, { v: "dots", label: "Points" }, { v: "blob", label: "Blob" }, { v: "line", label: "Ligne" }, { v: "circle", label: "Cercle" }, { v: "arc", label: "Arc" }],
     defaults: { variant: "bars", w: 26, h: 8, count: 48, sens: 1, gap: 0.3, round: true, peaks: false, c1: "", c2: "" },
     style: { accentAuto: "cover" },
     props: [
@@ -949,7 +1005,7 @@
       { k: "w", l: "Largeur", t: "range", min: 4, max: 120, step: 0.5, f: "em" }, { k: "h", l: "Hauteur", t: "range", min: 2, max: 60, step: 0.5, f: "em" },
       { k: "count", l: "Nombre de barres", t: "range", min: 8, max: 128, step: 1, f: "int" },
       { k: "sens", l: "Sensibilité", t: "range", min: 0.3, max: 3, step: 0.05, f: "x" },
-      { k: "gap", l: "Espacement", t: "range", min: 0, max: 0.8, step: 0.02, f: "pct", show: (p) => ["bars", "mirror", "circle", "dots"].includes(p.variant) },
+      { k: "gap", l: "Espacement", t: "range", min: 0, max: 0.8, step: 0.02, f: "pct", show: (p) => ["bars", "mirror", "circle", "dots", "arc"].includes(p.variant) },
       { k: "round", l: "Bouts arrondis", t: "toggle" }, { k: "peaks", l: "Repères de crête", t: "toggle", show: (p) => p.variant === "bars" },
       { k: "c1", l: "Couleur 1 (vide = accent)", t: "color", clear: true }, { k: "c2", l: "Couleur 2 (dégradé)", t: "color", clear: true },
     ],
@@ -1004,6 +1060,16 @@
         }
         g.stroke();
         if (v === "line") { g.lineTo(W, H); g.lineTo(0, H); g.globalAlpha = 0.25; g.fill(); g.globalAlpha = 1; }
+      } else if (v === "arc") {
+        // a rainbow of bars rising from a half circle at the bottom, bass on the left, treble on the right
+        const cx = W / 2, cy = H * 0.98, R = Math.min(W / 2, H * 0.96), r0 = R * 0.42;
+        g.lineWidth = Math.max(1.5, ((Math.PI * r0) / n) * (1 - gap));
+        for (let i = 0; i < n; i++) {
+          const a = Math.PI + ((i + 0.5) / n) * Math.PI, len = 2 + sm[i] * (R - r0) * 0.95;
+          g.beginPath(); g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); g.lineTo(cx + Math.cos(a) * (r0 + len), cy + Math.sin(a) * (r0 + len)); g.stroke();
+        }
+        g.lineWidth = 2 * eng.dpr; g.globalAlpha = 0.35 + eng.audio.sb * 0.5;
+        g.beginPath(); g.arc(cx, cy, r0 * 0.88, Math.PI, Math.PI * 2); g.stroke(); g.globalAlpha = 1;
       } else {
         const R = Math.min(W, H) / 2, r0 = R * (v === "blob" ? 0.5 : 0.42), cx = W / 2, cy = H / 2;
         if (v === "blob") {
@@ -1026,7 +1092,7 @@
   const devIcon = (k) => (k === "headphones" ? "headphones" : k === "hdmi" ? "hdmi" : "speaker");
   def("audioout", {
     name: "Sortie audio", cat: "sound", icon: "vol", desc: "Casque ou enceintes, volume et niveau en direct", interactive: true,
-    variants: [{ v: "card", label: "Carte", s: GLASS }, { v: "pill", label: "Pastille", s: { ...GLASS, radius: 3, pad: 0.55 } }, { v: "minimal", label: "Minimal" }, { v: "ring", label: "Anneau" }, { v: "slider", label: "Curseur vertical", s: GLASS }],
+    variants: [{ v: "card", label: "Carte", s: GLASS }, { v: "pill", label: "Pastille", s: { ...GLASS, radius: 3, pad: 0.55 } }, { v: "minimal", label: "Minimal" }, { v: "ring", label: "Anneau" }, { v: "slider", label: "Curseur vertical", s: GLASS }, { v: "knob", label: "Molette", s: { align: "center" } }],
     defaults: { variant: "card", meter: true, name: true },
     style: { weight: 600, align: "left", size: 0.9 },
     props: [{ k: "variant", t: "variants" }, { k: "name", l: "Nom de l'appareil", t: "toggle" }, { k: "meter", l: "Niveau du son en direct", t: "toggle" }, { t: "hint", html: "Clique sur la barre pour régler le volume, molette pour l'ajuster, icône pour couper le son." }],
@@ -1045,6 +1111,7 @@
         else if (v === "pill") inst.c.innerHTML = `<div class="ao pill">${icon}${bar}<b class="ao-p"></b></div>`;
         else if (v === "minimal") inst.c.innerHTML = `<div class="ao min">${icon}<b class="ao-p gt"></b>${p.name ? `<span class="ao-n">${esc(a.name)}</span>` : ""}</div>`;
         else if (v === "ring") inst.c.innerHTML = `<div class="ao ring"><div class="rg sm"><svg viewBox="-100 -100 200 200"><circle r="80" class="bg" stroke-width="14"/><circle r="80" class="fg r0" stroke-width="14" transform="rotate(-90)"/><circle r="62" class="lvr" /></svg><div class="ctr">${icon}<b class="ao-p"></b></div></div>${p.name ? `<div class="sub">${esc(a.name)}</div>` : ""}</div>`;
+        else if (v === "knob") inst.c.innerHTML = `<div class="ao knob"><div class="kn" data-act="vol:mute" title="Molette : volume · clic : couper le son"><i class="kn-dot"></i><span class="kn-ic">${ico(a.muted ? "mute" : devIcon(a.kind))}</span></div><b class="ao-p"></b>${p.name ? `<span class="ao-n">${esc(a.name)}</span>` : ""}</div>`;
         else inst.c.innerHTML = `<div class="ao vert"><b class="ao-p"></b><div class="ao-bar v" data-act="vol:set" data-axis="y"><i class="lv"></i><i class="vl"></i></div>${icon}</div>`;
         inst.root.dataset.wheel = "vol";
       }
@@ -1055,6 +1122,8 @@
       inst.c.querySelectorAll(".ao-bar .lv").forEach((e) => { e.style.display = p.meter ? "" : "none"; e.style[vert ? "height" : "width"] = Math.round(clamp(a.peak, 0, 1) * vol) + "%"; });
       const fg = inst.c.querySelector(".ring .fg");
       if (fg) fg.setAttribute("stroke-dasharray", `${(2 * Math.PI * 80 * (a.muted ? 0 : a.volume)).toFixed(1)} 600`);
+      const kn = inst.c.querySelector(".kn");
+      if (kn) { kn.style.setProperty("--v", (a.muted ? 0 : a.volume).toFixed(3)); kn.style.setProperty("--pk", p.meter ? clamp(a.peak, 0, 1).toFixed(3) : "0"); }
       const lvr = inst.c.querySelector(".lvr");
       if (lvr) lvr.style.opacity = p.meter ? (0.1 + a.peak * 0.6).toFixed(2) : 0;
     },
@@ -1062,7 +1131,7 @@
 
   def("vumeter", {
     name: "VU-mètre", cat: "sound", icon: "bars", desc: "Le niveau réel qui sort de ton casque", feeds: () => ["audioOut"], frame: () => true,
-    variants: [{ v: "leds", label: "LED" }, { v: "needle", label: "Aiguille", s: { font: "Michroma" } }, { v: "bars", label: "Barres" }, { v: "pulse", label: "Pulsation" }],
+    variants: [{ v: "leds", label: "LED" }, { v: "needle", label: "Aiguille", s: { font: "Michroma" } }, { v: "bars", label: "Barres" }, { v: "pulse", label: "Pulsation" }, { v: "tubes", label: "Tubes" }],
     defaults: { variant: "leds", stereo: true, segments: 20, colors: true },
     style: { size: 0.9 },
     props: [{ k: "variant", t: "variants" }, { k: "stereo", l: "Gauche / droite séparés", t: "toggle" }, { k: "segments", l: "Segments", t: "range", min: 8, max: 40, step: 1, f: "int", show: (p) => p.variant === "leds" }, { k: "colors", l: "Vert → rouge", t: "toggle" }],
@@ -1071,6 +1140,7 @@
       if (v === "leds") inst.c.innerHTML = `<div class="vu leds">${ch.map((c) => `<div class="row"><small>${c}</small>${Array.from({ length: p.segments }, (_, i) => `<i class="${p.colors ? (i / p.segments > 0.85 ? "r" : i / p.segments > 0.65 ? "y" : "g") : ""}"></i>`).join("")}</div>`).join("")}</div>`;
       else if (v === "needle") inst.c.innerHTML = `<div class="vu needle">${ch.map((c) => `<svg viewBox="-60 -62 120 70"><path d="M-48 -8 A50 50 0 0 1 48 -8" class="sc"/><path d="M28 -40 A50 50 0 0 1 48 -8" class="red"/>${[-50, -30, -10, 10, 30, 50].map((a) => `<line x1="0" y1="-44" x2="0" y2="-52" transform="rotate(${a})"/>`).join("")}<text y="-18">VU ${c === "M" ? "" : c}</text><line class="nd" x1="0" y1="0" x2="0" y2="-50"/><circle r="4"/></svg>`).join("")}</div>`;
       else if (v === "bars") inst.c.innerHTML = `<div class="vu bars">${ch.map(() => `<div class="col"><i></i><b></b></div>`).join("")}</div>`;
+      else if (v === "tubes") inst.c.innerHTML = `<div class="vu tubes ${p.colors ? "hot" : ""}">${ch.map((c) => `<div class="tube"><div class="gl"><i></i><b></b></div><small>${c === "M" ? "" : c}</small></div>`).join("")}</div>`;
       else inst.c.innerHTML = `<div class="vu pulse"><i></i><i></i><i></i></div>`;
       inst.st.lv = [0, 0]; inst.st.pk = [0, 0];
     },
@@ -1084,6 +1154,7 @@
       });
       if (v === "leds") inst.c.querySelectorAll(".row").forEach((r, i) => { const segs = r.querySelectorAll("i"), n = Math.round(inst.st.lv[i] * segs.length), pk = Math.round(inst.st.pk[i] * segs.length) - 1; segs.forEach((s, k) => s.classList.toggle("on", k < n || k === pk)); });
       else if (v === "needle") inst.c.querySelectorAll(".nd").forEach((n, i) => n.setAttribute("transform", `rotate(${(-50 + inst.st.lv[i] * 100).toFixed(1)})`));
+      else if (v === "tubes") inst.c.querySelectorAll(".gl").forEach((c, i) => { c.firstChild.style.transform = `scaleY(${inst.st.lv[i].toFixed(3)})`; c.lastChild.style.bottom = (inst.st.pk[i] * 100).toFixed(1) + "%"; });
       else if (v === "bars") inst.c.querySelectorAll(".col").forEach((c, i) => { c.firstChild.style.height = inst.st.lv[i] * 100 + "%"; c.lastChild.style.bottom = inst.st.pk[i] * 100 + "%"; });
       else inst.c.querySelectorAll(".pulse i").forEach((e, i) => (e.style.transform = `scale(${(0.4 + inst.st.lv[0] * (0.6 + i * 0.35)).toFixed(3)})`));
     },
@@ -1121,7 +1192,7 @@
   }
   def("stat", {
     name: "Mesure PC", cat: "pc", icon: "cpu", desc: "CPU, GPU, températures, RAM, réseau…", feeds: () => ["sys"],
-    variants: [{ v: "ring", label: "Anneau" }, { v: "gauge", label: "Jauge" }, { v: "bar", label: "Barre" }, { v: "number", label: "Chiffre", s: { font: "Orbitron", weight: 700 } }, { v: "spark", label: "Courbe", s: GLASS }, { v: "card", label: "Carte", s: GLASS }],
+    variants: [{ v: "ring", label: "Anneau" }, { v: "gauge", label: "Jauge" }, { v: "bar", label: "Barre" }, { v: "number", label: "Chiffre", s: { font: "Orbitron", weight: 700 } }, { v: "spark", label: "Courbe", s: GLASS }, { v: "card", label: "Carte", s: GLASS }, { v: "battery", label: "Batterie" }],
     defaults: { variant: "ring", metric: "cpu", label: "", warn: true },
     style: { weight: 600, size: 0.9 },
     props: [{ k: "variant", t: "variants" }, { k: "metric", l: "Mesure", t: "select", o: metOpts }, { k: "label", l: "Nom affiché", t: "text", ph: "Automatique" }, { k: "warn", l: "Couleur selon la charge", t: "toggle" }],
@@ -1134,6 +1205,7 @@
       if (v === "ring") inst.c.innerHTML = `<div class="rg sm st"><svg viewBox="-100 -100 200 200"><circle r="80" class="bg" stroke-width="14"/><circle r="80" class="fg wv" stroke-width="14" transform="rotate(-90)" ${arc(80, r.f)}/></svg><div class="ctr"><b class="gt">${r.txt}</b><small>${label}</small></div></div>`;
       else if (v === "gauge") inst.c.innerHTML = `<div class="gauge"><svg viewBox="-100 -100 200 120"><path d="M-80 0 A80 80 0 0 1 80 0" class="bg"/><path d="M-80 0 A80 80 0 0 1 80 0" class="fg wv" stroke-dasharray="${(Math.PI * 80 * r.f).toFixed(1)} 999"/></svg><div class="gv"><b class="gt">${r.txt}</b><small>${label}</small></div></div>`;
       else if (v === "bar") inst.c.innerHTML = `<div class="pg st"><div class="pg-h"><span>${ico(r.m.ic)} ${label}</span><b class="gt">${r.txt}</b></div><div class="bar"><i class="wv" style="width:${r.f * 100}%"></i></div>${r.sub ? `<small class="dim">${esc(r.sub)}</small>` : ""}</div>`;
+      else if (v === "battery") inst.c.innerHTML = `<div class="batt st"><div class="cell"><i class="wv" style="width:${(r.f * 100).toFixed(1)}%"></i><span>${r.txt}</span></div><div class="nub"></div></div><div class="sub">${ico(r.m.ic)} ${label}</div>`;
       else if (v === "number") inst.c.innerHTML = `<div class="num-st"><b class="gt">${r.txt}</b><small>${label}</small></div>`;
       else if (v === "spark") inst.c.innerHTML = `<div class="spark-st"><div class="pg-h"><span>${ico(r.m.ic)} ${label}</span><b class="gt">${r.txt}</b></div>${spark(hist, r.m.auto ? 0 : r.m.max)}</div>`;
       else inst.c.innerHTML = `<div class="card-st"><span class="ic">${ico(r.m.ic)}</span><div><small>${label}</small><b class="gt">${r.txt}</b>${r.sub ? `<small class="dim">${esc(r.sub)}</small>` : ""}</div>${spark(hist, r.m.auto ? 0 : r.m.max, 60, 24)}</div>`;
@@ -1142,7 +1214,7 @@
 
   def("sysmon", {
     name: "Moniteur PC", cat: "pc", icon: "gpu", desc: "Tout ton PC dans un panneau façon HUD", feeds: () => ["sys"],
-    variants: [{ v: "hud", label: "HUD", s: { font: "Share Tech Mono", weight: 400, bg: "hud", bgAlpha: 0.25, color: "#a5f3fc", accent: "#22d3ee" } }, { v: "list", label: "Liste", s: GLASS }, { v: "tiles", label: "Tuiles", s: GLASS }, { v: "line", label: "Ligne" }],
+    variants: [{ v: "hud", label: "HUD", s: { font: "Share Tech Mono", weight: 400, bg: "hud", bgAlpha: 0.25, color: "#a5f3fc", accent: "#22d3ee" } }, { v: "list", label: "Liste", s: GLASS }, { v: "tiles", label: "Tuiles", s: GLASS }, { v: "line", label: "Ligne" }, { v: "rings", label: "Anneaux" }],
     defaults: { variant: "hud", metrics: ["cpu", "gpu", "gpuTemp", "ram", "vram", "netDown"], names: true, title: "SYSTÈME" },
     style: { align: "left", size: 0.85, weight: 500 },
     props: [{ k: "variant", t: "variants" }, { k: "metrics", l: "Mesures", t: "multi", o: metOpts }, { k: "title", l: "Titre", t: "text", show: (p) => p.variant === "hud" }, { k: "names", l: "Noms du processeur / de la carte graphique", t: "toggle", show: (p) => p.variant !== "line" }],
@@ -1152,6 +1224,12 @@
       const rows = ms.map((k) => ({ k, ...metVal(inst.eng, k) }));
       if (v === "line") { inst.c.innerHTML = `<span class="gt">${rows.map((r) => `${r.m.l} ${r.txt}`).join("  ·  ")}</span>`; return; }
       const names = p.names && (s.cpuName || s.gpuName) ? `<div class="names">${esc(s.cpuName || "")}${s.gpuName ? `<br>${esc(s.gpuName)}` : ""}</div>` : "";
+      if (v === "rings") {
+        // up to five metrics as nested rings, each with its colour in the legend
+        const RC = ["var(--acc)", "#22d3ee", "#f472b6", "#4ade80", "#fbbf24"], rr = rows.slice(0, 5);
+        inst.c.innerHTML = `<div class="sm-rings"><div class="rg"><svg viewBox="-100 -100 200 200">${rr.map((r, i) => { const R = 88 - i * 17; return `<circle r="${R}" class="bg" stroke-width="11"/><circle r="${R}" class="fg" stroke-width="11" transform="rotate(-90)" style="stroke:${RC[i]}" ${arc(R, r.f)}/>`; }).join("")}</svg></div><div class="lg">${rr.map((r, i) => `<div><i style="background:${RC[i]}"></i><span>${r.m.l}</span><b class="gt">${r.txt}</b></div>`).join("")}</div></div>${names}`;
+        return;
+      }
       if (v === "tiles") { inst.c.innerHTML = `<div class="tiles">${rows.map((r) => `<div class="tl"><div class="rg xs"><svg viewBox="-100 -100 200 200"><circle r="78" class="bg" stroke-width="18"/><circle r="78" class="fg" stroke-width="18" transform="rotate(-90)" ${arc(78, r.f)}/></svg></div><b class="gt">${r.txt}</b><small>${r.m.l}</small></div>`).join("")}</div>${names}`; return; }
       inst.c.innerHTML = `${v === "hud" && p.title ? `<div class="hud-t">${esc(p.title)}<span></span></div>` : ""}<div class="sm-list">${rows.map((r) => `<div class="row"><span>${ico(r.m.ic)}${r.m.l}</span><div class="bar"><i style="width:${r.f * 100}%"></i></div><b class="gt">${r.txt}</b></div>`).join("")}</div>${names}`;
     },
@@ -1162,10 +1240,10 @@
   const wxData = (inst) => inst.eng.D.weather[String(P(inst).city || "Paris").trim()];
   def("weather", {
     name: "Météo", cat: "sky", icon: "sun", desc: "Météo en direct de ta ville, icônes animées", feeds: cityFeed,
-    variants: [{ v: "big", label: "Grande" }, { v: "card", label: "Carte", s: GLASS }, { v: "sky", label: "Ciel", s: { radius: 1.6, pad: 1.2 } }, { v: "minimal", label: "Minimal" }, { v: "line", label: "Ligne" }],
+    variants: [{ v: "big", label: "Grande" }, { v: "card", label: "Carte", s: GLASS }, { v: "sky", label: "Ciel", s: { radius: 1.6, pad: 1.2 } }, { v: "minimal", label: "Minimal" }, { v: "line", label: "Ligne" }, { v: "poster", label: "Affiche", s: { font: "Anton", weight: 400, upper: true } }],
     defaults: { variant: "big", city: "Paris", details: true },
     style: { weight: 500, align: "left" },
-    props: [{ k: "variant", t: "variants" }, { k: "city", l: "Ville", t: "text", ph: "Paris, Saint-Denis, Tokyo…" }, { k: "details", l: "Détails (ressenti, vent, humidité)", t: "toggle", show: (p) => ["card", "sky", "big"].includes(p.variant) }],
+    props: [{ k: "variant", t: "variants" }, { k: "city", l: "Ville", t: "text", ph: "Paris, Saint-Denis, Tokyo…" }, { k: "details", l: "Détails (ressenti, vent, humidité)", t: "toggle", show: (p) => ["card", "sky", "big", "poster"].includes(p.variant) }],
     mount(inst) { this.data(inst); },
     data(inst) {
       const p = P(inst), v = variant(inst), w = wxData(inst);
@@ -1177,6 +1255,7 @@
       if (v === "big") inst.c.innerHTML = `<div class="wx-big">${icon}<div><b class="gt">${w.temp}°</b><div class="d">${desc}</div><div class="c">${esc(w.city)} · ${d0.max}° / ${d0.min}°</div></div></div>${det}`;
       else if (v === "card") inst.c.innerHTML = `<div class="wx-card"><div class="top"><div><div class="c">${esc(w.city)}</div><b class="gt">${w.temp}°</b></div>${icon}</div><div class="d">${desc} · ${d0.max}° / ${d0.min}°</div>${det}</div>`;
       else if (v === "sky") { inst.body.dataset.sky = wxKind(w.code) + (w.isDay ? "-d" : "-n"); inst.c.innerHTML = `<div class="wx-sky">${icon}<b class="gt">${w.temp}°</b><div class="d">${desc}</div><div class="c">${esc(w.city)}</div>${det}</div>`; }
+      else if (v === "poster") inst.c.innerHTML = `<div class="wx-poster"><div class="c">${esc(w.city)}</div><b class="gt">${w.temp}°</b><div class="d">${icon}<span>${desc}<small>${d0.max}° / ${d0.min}°</small></span></div>${det}</div>`;
       else if (v === "minimal") inst.c.innerHTML = `<div class="wx-min">${icon}<b class="gt">${w.temp}°</b></div>`;
       else inst.c.innerHTML = `<div class="wx-line">${icon}<span class="gt">${w.temp}° · ${desc} · ${esc(w.city)}</span></div>`;
     },
@@ -1184,7 +1263,7 @@
 
   def("forecast", {
     name: "Prévisions", cat: "sky", icon: "sun", desc: "Les prochains jours ou les prochaines heures", feeds: cityFeed,
-    variants: [{ v: "row", label: "En ligne", s: GLASS }, { v: "column", label: "En colonne", s: GLASS }, { v: "chips", label: "Bulles" }],
+    variants: [{ v: "row", label: "En ligne", s: GLASS }, { v: "column", label: "En colonne", s: GLASS }, { v: "chips", label: "Bulles" }, { v: "graph", label: "Courbe", s: GLASS }],
     defaults: { variant: "row", city: "Paris", mode: "days", count: 5 },
     style: { weight: 500, size: 0.85 },
     props: [{ k: "variant", t: "variants" }, { k: "city", l: "Ville", t: "text" }, { k: "mode", l: "Afficher", t: "select", o: [["days", "Les jours"], ["hours", "Les heures"]] }, { k: "count", l: "Combien", t: "range", min: 2, max: 7, step: 1, f: "int" }],
@@ -1193,15 +1272,24 @@
       const p = P(inst), v = variant(inst), w = wxData(inst);
       if (!w || w.error) { inst.c.innerHTML = `<div class="wx-wait"><span>${w ? esc(w.error) : "Prévisions…"}</span></div>`; return; }
       const list = p.mode === "hours"
-        ? (w.hours || []).slice(0, p.count).map((x) => ({ l: x.time.slice(11, 13) + " h", ic: wxIcon(x.code, true), t: x.t + "°", t2: "" }))
-        : (w.days || []).slice(0, p.count).map((x, i) => ({ l: i === 0 ? "Auj." : DAYS[new Date(x.date + "T12:00").getDay()].slice(0, 3) + ".", ic: wxIcon(x.code, true), t: x.max + "°", t2: x.min + "°", rain: x.rain }));
+        ? (w.hours || []).slice(0, p.count).map((x) => ({ l: x.time.slice(11, 13) + " h", ic: wxIcon(x.code, true), t: x.t + "°", t2: "", n: num(x.t) }))
+        : (w.days || []).slice(0, p.count).map((x, i) => ({ l: i === 0 ? "Auj." : DAYS[new Date(x.date + "T12:00").getDay()].slice(0, 3) + ".", ic: wxIcon(x.code, true), t: x.max + "°", t2: x.min + "°", rain: x.rain, n: num(x.max), n2: num(x.min) }));
+      if (v === "graph" && list.length > 1) {
+        // the temperature as a curve over the icons: highs (and lows for days), one column per day or hour
+        const all = list.flatMap((x) => (x.n2 != null ? [x.n, x.n2] : [x.n])), lo = Math.min(...all), hi = Math.max(...all), span = Math.max(1, hi - lo);
+        const W = list.length * 100, y = (t) => 12 + (1 - (t - lo) / span) * 66;
+        const pts = (k) => list.map((x, i) => `${i * 100 + 50},${y(x[k]).toFixed(1)}`).join(" ");
+        const lows = list[0].n2 != null ? `<polyline points="${pts("n2")}" class="lo"/>` : "";
+        inst.c.innerHTML = `<div class="fc-graph" style="width:${list.length * 3.6}em"><svg viewBox="0 0 ${W} 90" preserveAspectRatio="none"><polyline points="${pts("n")}" class="hi"/>${lows}</svg><div class="cols">${list.map((x) => `<div class="fd"><div class="pl"><b class="gt" style="top:${((y(x.n) / 90) * 100).toFixed(1)}%">${x.t}</b>${x.n2 != null ? `<i style="top:${((y(x.n2) / 90) * 100).toFixed(1)}%">${x.t2}</i>` : ""}</div><div class="bot">${x.ic}<small>${x.l}</small></div></div>`).join("")}</div></div>`;
+        return;
+      }
       inst.c.innerHTML = `<div class="fc fc-${v}">${list.map((x) => `<div class="fd"><small>${x.l}</small>${x.ic}<b class="gt">${x.t}</b>${x.t2 ? `<i>${x.t2}</i>` : ""}</div>`).join("")}</div>`;
     },
   });
 
   def("sun", {
     name: "Soleil", cat: "sky", icon: "sun", desc: "Lever, coucher et course du soleil", feeds: cityFeed, every: 60000,
-    variants: [{ v: "arc", label: "Arc" }, { v: "text", label: "Texte" }],
+    variants: [{ v: "arc", label: "Arc" }, { v: "text", label: "Texte" }, { v: "dial", label: "Cadran 24 h" }],
     defaults: { variant: "arc", city: "Paris" },
     style: { weight: 500, size: 0.9 },
     props: [{ k: "variant", t: "variants" }, { k: "city", l: "Ville", t: "text" }],
@@ -1214,6 +1302,15 @@
       const f = clamp((now - rise) / (set - rise), 0, 1), up = now > rise && now < set;
       const hhmm = (d) => pad2(d.getHours()) + ":" + pad2(d.getMinutes());
       if (v === "text") { inst.c.innerHTML = `<span class="gt">${ico("sun")} ${hhmm(rise)} → ${hhmm(set)}</span>`; return; }
+      if (v === "dial") {
+        // the whole day on a dial: midnight at the bottom, noon at the top, daylight as a golden arc
+        const ang = (d) => ((d.getHours() + d.getMinutes() / 60) / 24) * Math.PI * 2 + Math.PI / 2;
+        const pt = (a, r) => `${(Math.cos(a) * r).toFixed(1)} ${(Math.sin(a) * r).toFixed(1)}`;
+        const a1 = ang(rise), a2 = ang(set), an = ang(now), large = ((a2 - a1 + Math.PI * 2) % (Math.PI * 2)) > Math.PI ? 1 : 0;
+        const dl = (set - rise) / 3600000;
+        inst.c.innerHTML = `<div class="sun-dial"><svg viewBox="-100 -100 200 200"><circle r="80" class="trk"/><path d="M${pt(a1, 80)} A80 80 0 ${large} 1 ${pt(a2, 80)}" class="day"/>${[0, 6, 12, 18].map((h) => { const a = (h / 24) * Math.PI * 2 + Math.PI / 2; return `<text x="${(Math.cos(a) * 62).toFixed(1)}" y="${(Math.sin(a) * 62).toFixed(1)}">${h}</text>`; }).join("")}<line x1="0" y1="0" x2="${(Math.cos(an) * 80).toFixed(1)}" y2="${(Math.sin(an) * 80).toFixed(1)}" class="hand"/><circle cx="${(Math.cos(an) * 80).toFixed(1)}" cy="${(Math.sin(an) * 80).toFixed(1)}" r="9" class="${up ? "s" : "m"}"/></svg><div class="sun-t"><span>${ico("up")} ${hhmm(rise)}</span><span>${Math.floor(dl)} h ${pad2(Math.round((dl % 1) * 60))} de jour</span><span>${ico("down")} ${hhmm(set)}</span></div></div>`;
+        return;
+      }
       const a = Math.PI * (1 - f), x = Math.cos(a) * 80, y = -Math.sin(a) * 80;
       inst.c.innerHTML = `<div class="sunw"><svg viewBox="-100 -95 200 110"><path d="M-80 0 A80 80 0 0 1 80 0" class="trk"/><path d="M-80 0 A80 80 0 0 1 80 0" class="done" stroke-dasharray="${(Math.PI * 80 * f).toFixed(1)} 999"/><line x1="-96" x2="96" y1="0" y2="0" class="hz"/>${up ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="9" class="s"/>` : ""}</svg><div class="sun-t"><span>${ico("up")} ${hhmm(rise)}</span><span>${ico("down")} ${hhmm(set)}</span></div></div>`;
     },
@@ -1229,7 +1326,7 @@
   const shapeOpts = [["rect", "Rectangle"], ["round", "Arrondi"], ["circle", "Cercle"], ["blob", "Blob animé"], ["hexagon", "Hexagone"], ["diamond", "Losange"], ["triangle", "Triangle"], ["star", "Étoile"], ["heart", "Cœur"]];
   def("image", {
     name: "Image / GIF", cat: "deco", icon: "image", desc: "Ton image, GIF, sticker ou petite vidéo",
-    variants: [{ v: "plain", label: "Simple" }, { v: "frame", label: "Cadre", s: { bg: "solid", bgColor: "#ffffff", bgAlpha: 1, pad: 0.4, radius: 0.4 } }, { v: "polaroid", label: "Polaroïd", s: { font: "Caveat" } }, { v: "sticker", label: "Sticker" }],
+    variants: [{ v: "plain", label: "Simple" }, { v: "frame", label: "Cadre", s: { bg: "solid", bgColor: "#ffffff", bgAlpha: 1, pad: 0.4, radius: 0.4 } }, { v: "polaroid", label: "Polaroïd", s: { font: "Caveat" } }, { v: "sticker", label: "Sticker" }, { v: "halo", label: "Halo" }],
     defaults: { variant: "plain", url: "", w: 12, h: 0, fit: "cover", shape: "round", caption: "" },
     props: [
       { k: "variant", t: "variants" }, { k: "url", l: "Image", t: "image" },
@@ -1246,13 +1343,15 @@
       const media = !p.url ? `<div class="img-ph" style="width:${p.w}em;height:${p.h || p.w * 0.66}em">${ico("image")}<span>Choisis une image</span></div>`
         : isVid ? `<video src="${esc(p.url)}" autoplay muted loop playsinline style="${size}${clip}${rad}" class="${p.shape === "blob" ? "blob" : ""}"></video>`
           : `<img src="${esc(p.url)}" alt="" draggable="false" style="${size}${clip}${rad}" class="${p.shape === "blob" ? "blob" : ""}">`;
-      inst.c.innerHTML = v === "polaroid" ? `<div class="pola">${media}<div class="cap">${esc(p.caption)}</div></div>` : `<div class="imgw v-${v}">${media}</div>`;
+      // halo: a blurred copy of the picture glows behind it (a still copy, even for a video, so nothing decodes twice)
+      const halo = v === "halo" && p.url && !isVid ? `<img src="${esc(p.url)}" alt="" class="halo" style="${size}${clip}${rad}">` : "";
+      inst.c.innerHTML = v === "polaroid" ? `<div class="pola">${media}<div class="cap">${esc(p.caption)}</div></div>` : `<div class="imgw v-${v}">${halo}${media}</div>`;
     },
   });
 
   def("shape", {
     name: "Forme", cat: "deco", icon: "sparkles", desc: "Panneau en verre, cercle, blob, ligne… pour décorer",
-    variants: [{ v: "panel", label: "Panneau verre", s: { bg: "glass", bgAlpha: 0.2 } }, { v: "liquid", label: "Liquid glass", s: { bg: "liquid", bgAlpha: 0.12 } }, { v: "gradient", label: "Dégradé", s: { bg: "gradient", bgAlpha: 0.85 } }, { v: "neon", label: "Néon", s: { bg: "neon", bgAlpha: 0.05 } }, { v: "outline", label: "Contour", s: { bg: "outline", border: 2, borderAlpha: 0.8 } }],
+    variants: [{ v: "panel", label: "Panneau verre", s: { bg: "glass", bgAlpha: 0.2 } }, { v: "liquid", label: "Liquid glass", s: { bg: "liquid", bgAlpha: 0.12 } }, { v: "gradient", label: "Dégradé", s: { bg: "gradient", bgAlpha: 0.85 } }, { v: "neon", label: "Néon", s: { bg: "neon", bgAlpha: 0.05 } }, { v: "outline", label: "Contour", s: { bg: "outline", border: 2, borderAlpha: 0.8 } }, { v: "aurora", label: "Aurore", s: { bg: "none" } }],
     defaults: { variant: "panel", shape: "round", w: 18, h: 10 },
     style: { bg: "glass", pad: 0 },
     props: [{ k: "variant", t: "variants" }, { k: "shape", l: "Forme", t: "select", o: shapeOpts }, { k: "w", l: "Largeur", t: "range", min: 0.2, max: 120, step: 0.2, f: "em" }, { k: "h", l: "Hauteur", t: "range", min: 0.1, max: 120, step: 0.1, f: "em" }, { t: "hint", html: "Les couleurs et la transparence se règlent dans l'onglet Fond. Mets la forme derrière d'autres widgets avec « Calques »." }],
@@ -1268,7 +1367,7 @@
   // ---------- LAUNCHER ----------
   def("launcher", {
     name: "Raccourcis", cat: "tools", icon: "folder", desc: "Un dock pour lancer tes jeux, sites et dossiers", interactive: true,
-    variants: [{ v: "dock", label: "Dock", s: { ...GLASS, radius: 1.4, pad: 0.5 } }, { v: "tiles", label: "Tuiles" }, { v: "list", label: "Liste", s: GLASS }, { v: "pills", label: "Pastilles" }, { v: "icons", label: "Icônes seules" }],
+    variants: [{ v: "dock", label: "Dock", s: { ...GLASS, radius: 1.4, pad: 0.5 } }, { v: "tiles", label: "Tuiles" }, { v: "list", label: "Liste", s: GLASS }, { v: "pills", label: "Pastilles" }, { v: "icons", label: "Icônes seules" }, { v: "bubbles", label: "Bulles" }],
     defaults: { variant: "dock", items: "Steam | steam://open/games | gamepad\nYouTube | https://youtube.com | film\nDocuments | %USERPROFILE%\\Documents | folder\nMusique | spotify: | music", labels: true },
     style: { weight: 600, size: 0.9 },
     props: [{ k: "variant", t: "variants" }, { k: "items", l: "Raccourcis (Nom | cible | icône)", t: "area", rows: 6, hint: "Cible : site web, dossier, programme (.exe) ou lien d'appli (steam://, spotify:, discord://). Icône : un nom (gamepad, film, folder, music, globe, code, terminal, mail, chat, image, star, heart, home, book, camera, settings, download) ou un emoji." }, { k: "labels", l: "Noms visibles", t: "toggle", show: (p) => p.variant !== "list" }],
@@ -1281,19 +1380,19 @@
 
   def("hikari", {
     name: "Boutons Hikari", cat: "tools", icon: "sparkles", desc: "Fond suivant, aléatoire, favori, éditer…", interactive: true,
-    variants: [{ v: "pill", label: "Pastille", s: { ...GLASS, radius: 3, pad: 0.45 } }, { v: "icons", label: "Icônes" }, { v: "vertical", label: "Vertical", s: { ...GLASS, radius: 3, pad: 0.45 } }],
+    variants: [{ v: "pill", label: "Pastille", s: { ...GLASS, radius: 3, pad: 0.45 } }, { v: "icons", label: "Icônes" }, { v: "vertical", label: "Vertical", s: { ...GLASS, radius: 3, pad: 0.45 } }, { v: "labels", label: "Avec noms", s: { ...GLASS, radius: 1, pad: 0.45 } }],
     defaults: { variant: "pill", buttons: ["next", "random", "fav", "edit"] },
     props: [{ k: "variant", t: "variants" }, { k: "buttons", l: "Boutons", t: "multi", o: [["next", "Fond suivant"], ["random", "Fond au hasard"], ["fav", "Favori"], ["edit", "Éditer les widgets"], ["open", "Ouvrir Hikari"]] }],
     mount(inst) {
       const L = { next: ["next", "Fond suivant"], random: ["shuffle", "Au hasard"], fav: ["heart", "Favori"], edit: ["edit", "Éditer les widgets"], open: ["open", "Ouvrir Hikari"] };
-      inst.c.innerHTML = `<div class="hk hk-${variant(inst)}">${(P(inst).buttons || []).filter((b) => L[b]).map((b) => `<button data-act="hikari:${b}" title="${L[b][1]}">${ico(L[b][0])}</button>`).join("")}</div>`;
+      inst.c.innerHTML = `<div class="hk hk-${variant(inst)}">${(P(inst).buttons || []).filter((b) => L[b]).map((b) => `<button data-act="hikari:${b}" title="${L[b][1]}">${ico(L[b][0])}${variant(inst) === "labels" ? `<span>${L[b][1]}</span>` : ""}</button>`).join("")}</div>`;
     },
   });
 
   // ---------- POMODORO / STOPWATCH ----------
   def("pomodoro", {
     name: "Pomodoro", cat: "tools", icon: "clock", desc: "Minuteur travail / pause, cliquable", every: 250, interactive: true,
-    variants: [{ v: "ring", label: "Anneau" }, { v: "minimal", label: "Minimal", s: GLASS }, { v: "tomato", label: "Tomate" }],
+    variants: [{ v: "ring", label: "Anneau" }, { v: "minimal", label: "Minimal", s: GLASS }, { v: "tomato", label: "Tomate" }, { v: "bar", label: "Barre", s: GLASS }],
     defaults: { variant: "ring", work: 25, brk: 5 },
     style: { weight: 600, accent: "#f87171" },
     props: [{ k: "variant", t: "variants" }, { k: "work", l: "Travail", t: "range", min: 5, max: 90, step: 5, f: "min" }, { k: "brk", l: "Pause", t: "range", min: 1, max: 30, step: 1, f: "min" }],
@@ -1320,13 +1419,14 @@
       if (k === st.k) return;
       st.k = k;
       if (v === "ring" || v === "tomato") inst.c.innerHTML = `<div class="rg sm pomo ${v} ${st.mode}"><svg viewBox="-100 -100 200 200">${v === "tomato" ? '<path d="M-14 -88 q14 -14 28 0 q-6 10 -14 8 z" class="leaf"/>' : ""}<circle r="80" class="bg" stroke-width="12"/><circle r="80" class="fg" stroke-width="12" transform="rotate(-90)" ${arc(80, f)}/></svg><div class="ctr"><b class="gt">${txt}</b><small>${lbl}</small></div></div>${btns}`;
+      else if (v === "bar") inst.c.innerHTML = `<div class="pm-bar ${st.mode}"><div class="pg-h"><small>${lbl}</small><b class="gt">${txt}</b></div><div class="bar"><i style="width:${(f * 100).toFixed(2)}%"></i></div>${btns}</div>`;
       else inst.c.innerHTML = `<div class="pm-min"><small>${lbl}</small><b class="gt">${txt}</b>${btns}</div>`;
     },
   });
 
   def("stopwatch", {
     name: "Chronomètre", cat: "tools", icon: "clock", desc: "Chrono avec départ, pause et remise à zéro", every: 100, interactive: true,
-    variants: [{ v: "big", label: "Grand" }, { v: "minimal", label: "Minimal", s: GLASS }],
+    variants: [{ v: "big", label: "Grand" }, { v: "minimal", label: "Minimal", s: GLASS }, { v: "ring", label: "Anneau" }],
     defaults: { variant: "big" },
     style: { font: "JetBrains Mono", weight: 500 },
     props: [{ k: "variant", t: "variants" }],
@@ -1335,15 +1435,18 @@
     tick(inst) {
       const st = inst.st, ms = st.acc + (st.run ? Date.now() - st.at : 0);
       const txt = `${Math.floor(ms / 3600000) ? Math.floor(ms / 3600000) + ":" : ""}${pad2(Math.floor(ms / 60000) % 60)}:${pad2(Math.floor(ms / 1000) % 60)}<small>.${Math.floor((ms % 1000) / 100)}</small>`;
-      if (!inst.st.k) { inst.c.innerHTML = `<div class="sw v-${variant(inst)}"><b class="gt"></b><div class="pm-b"><button data-act="sw:toggle">${ico(st.run ? "pause" : "play")}</button><button data-act="sw:reset">${ico("reset")}</button></div></div>`; inst.st.k = "1"; }
+      const ring = variant(inst) === "ring";
+      if (!inst.st.k) { inst.c.innerHTML = `<div class="sw v-${variant(inst)}">${ring ? `<svg viewBox="-100 -100 200 200"><circle r="86" class="bg"/><circle r="86" class="fg" transform="rotate(-90)" stroke-dasharray="0 600"/></svg>` : ""}<b class="gt"></b><div class="pm-b"><button data-act="sw:toggle">${ico(st.run ? "pause" : "play")}</button><button data-act="sw:reset">${ico("reset")}</button></div></div>`; inst.st.k = "1"; }
       inst.c.querySelector("b").innerHTML = txt;
+      // the ring sweeps once a minute, like the seconds hand of a real stopwatch
+      if (ring) inst.c.querySelector(".fg").setAttribute("stroke-dasharray", `${((2 * Math.PI * 86 * (ms % 60000)) / 60000).toFixed(1)} 600`);
     },
   });
 
   // ---------- NOTE / TODO ----------
   def("note", {
     name: "Post-it", cat: "tools", icon: "edit", desc: "Une note manuscrite sur ton bureau",
-    variants: [{ v: "sticky", label: "Post-it", s: { bg: "paper", bgColor: "#fde68a", bgAlpha: 1, color: "#3f2d0a", tshadow: 0 } }, { v: "lined", label: "Cahier", s: { bg: "paper", bgColor: "#fffdf5", bgAlpha: 1, color: "#1e3a8a", tshadow: 0 } }, { v: "glass", label: "Verre", s: GLASS }, { v: "tape", label: "Scotchée", s: { bg: "paper", bgColor: "#fbcfe8", bgAlpha: 1, color: "#500724", tshadow: 0 } }],
+    variants: [{ v: "sticky", label: "Post-it", s: { bg: "paper", bgColor: "#fde68a", bgAlpha: 1, color: "#3f2d0a", tshadow: 0 } }, { v: "lined", label: "Cahier", s: { bg: "paper", bgColor: "#fffdf5", bgAlpha: 1, color: "#1e3a8a", tshadow: 0 } }, { v: "glass", label: "Verre", s: GLASS }, { v: "tape", label: "Scotchée", s: { bg: "paper", bgColor: "#fbcfe8", bgAlpha: 1, color: "#500724", tshadow: 0 } }, { v: "kraft", label: "Kraft", s: { bg: "paper", bgColor: "#c8a578", bgAlpha: 1, color: "#3b2610", tshadow: 0, font: "Permanent Marker", weight: 400, size: 1.05 } }, { v: "chalk", label: "Ardoise", s: { bg: "solid", bgColor: "#24342b", bgAlpha: 0.95, color: "#f1f5f0", tshadow: 0, font: "Shadows Into Light", weight: 400, size: 1.25, radius: 0.5 } }],
     defaults: { variant: "sticky", text: "Ne pas oublier :\n– finir le niveau 12\n– appeler Léa", width: 12 },
     style: { font: "Caveat", weight: 600, size: 1.3, align: "left", lineH: 1.25, radius: 0.3 },
     props: [{ k: "variant", t: "variants" }, { k: "text", l: "Texte", t: "area", rows: 5 }, { k: "width", l: "Largeur", t: "range", min: 6, max: 40, step: 0.5, f: "em" }],
@@ -1352,14 +1455,14 @@
 
   def("todo", {
     name: "Liste de tâches", cat: "tools", icon: "check", desc: "Coche tes tâches directement sur le bureau", interactive: true,
-    variants: [{ v: "glass", label: "Verre", s: GLASS }, { v: "paper", label: "Papier", s: { bg: "paper", bgColor: "#fffdf5", bgAlpha: 1, color: "#1f2937", tshadow: 0, font: "Caveat", size: 1.25 } }, { v: "minimal", label: "Minimal" }],
+    variants: [{ v: "glass", label: "Verre", s: GLASS }, { v: "paper", label: "Papier", s: { bg: "paper", bgColor: "#fffdf5", bgAlpha: 1, color: "#1f2937", tshadow: 0, font: "Caveat", size: 1.25 } }, { v: "minimal", label: "Minimal" }, { v: "cards", label: "Cartes" }],
     defaults: { variant: "glass", title: "Aujourd'hui", items: "[x] Installer Hikari\n[ ] Faire un fond trop stylé\n[ ] Montrer à mes potes", width: 16 },
     style: { weight: 500, align: "left" },
     props: [{ k: "variant", t: "variants" }, { k: "title", l: "Titre", t: "text" }, { k: "items", l: "Tâches (une par ligne, [x] = faite)", t: "area", rows: 6 }, { k: "width", l: "Largeur", t: "range", min: 8, max: 40, step: 0.5, f: "em" }],
     mount(inst) {
       const p = P(inst);
       const items = String(p.items || "").split("\n").filter((l) => l.trim());
-      inst.c.innerHTML = `<div class="todo" style="width:${p.width}em">${p.title ? `<div class="tt gt">${esc(p.title)}</div>` : ""}${items.map((l, i) => { const done = /^\s*\[x\]/i.test(l); return `<button class="ti ${done ? "done" : ""}" data-act="todo:${i}"><i>${done ? ico("check") : ""}</i><span>${esc(l.replace(/^\s*\[[ x]\]\s*/i, ""))}</span></button>`; }).join("")}</div>`;
+      inst.c.innerHTML = `<div class="todo ${variant(inst) === "cards" ? "cards" : ""}" style="width:${p.width}em">${p.title ? `<div class="tt gt">${esc(p.title)}</div>` : ""}${items.map((l, i) => { const done = /^\s*\[x\]/i.test(l); return `<button class="ti ${done ? "done" : ""}" data-act="todo:${i}"><i>${done ? ico("check") : ""}</i><span>${esc(l.replace(/^\s*\[[ x]\]\s*/i, ""))}</span></button>`; }).join("")}</div>`;
     },
     act(inst, a) {
       const p = P(inst), lines = String(p.items || "").split("\n").filter((l) => l.trim()), i = +a;
@@ -1368,6 +1471,214 @@
       p.items = lines.join("\n");
       this.mount(inst);
       inst.eng.persist();
+    },
+  });
+
+  // ---------- WORD CLOCK ----------
+  // the time spelled out in French on a grid of letters: only the words of the moment light up
+  const WC_ROWS = ["ILNESTODEUX", "QUATRETROIS", "NEUFUNESEPT", "HUITSIXCINQ", "MIDIXMINUIT", "ONZERHEURES", "MOINSOLEDIX", "ETRQUARTPMD", "VINGT-CINQU", "ETSDEMIEPAM"];
+  const WC_HOURS = { 1: [2, 4, 6], 2: [0, 7, 10], 3: [1, 6, 10], 4: [1, 0, 5], 5: [3, 7, 10], 6: [3, 4, 6], 7: [2, 7, 10], 8: [3, 0, 3], 9: [2, 0, 3], 10: [4, 2, 4], 11: [5, 0, 3] };
+  function wordClockLit(h, m) {
+    const lit = [[0, 0, 1], [0, 3, 5]], m5 = Math.floor(m / 5) * 5;
+    let hh = (m5 >= 35 ? h + 1 : h) % 24;
+    if (hh === 0) lit.push([4, 5, 10]);
+    else if (hh === 12) lit.push([4, 0, 3]);
+    else { const k = hh % 12; lit.push(WC_HOURS[k], k === 1 ? [5, 5, 9] : [5, 5, 10]); }
+    const W = { 5: [[8, 6, 9]], 10: [[6, 8, 10]], 15: [[7, 0, 1], [7, 3, 7]], 20: [[8, 0, 4]], 25: [[8, 0, 9]], 30: [[9, 0, 1], [9, 3, 7]] };
+    if (m5 && m5 <= 30) lit.push(...W[m5]);
+    else if (m5 > 30) { lit.push([6, 0, 4]); lit.push(...(m5 === 45 ? [[6, 6, 7], [7, 3, 7]] : W[60 - m5])); }
+    return lit;
+  }
+  def("wordclock", {
+    name: "Horloge à lettres", cat: "time", icon: "clock", desc: "L'heure écrite en toutes lettres dans une grille", every: 1000,
+    variants: [{ v: "glow", label: "Lumineuse", s: { font: "Space Grotesk", weight: 600, glow: 0.6 } }, { v: "paper", label: "Papier", s: { font: "Space Grotesk", weight: 700, bg: "paper", bgColor: "#f5f0e6", bgAlpha: 1, color: "#1c1917", tshadow: 0, pad: 1, radius: 0.6 } }, { v: "neon", label: "Néon", s: { font: "Audiowide", weight: 400, color: "#f0abfc", glow: 1, glowColor: "#e879f9" } }],
+    defaults: { variant: "glow", dots: true, tz: "" },
+    style: { ...GLASS, size: 1, pad: 1.1, radius: 1 },
+    props: [{ k: "variant", t: "variants" }, { k: "dots", l: "Points des minutes", t: "toggle" }, { k: "tz", l: "Fuseau horaire", t: "select", o: tzOptions }],
+    mount(inst) {
+      const p = P(inst);
+      inst.c.innerHTML = `<div class="wcl">${p.dots ? '<i class="d0"></i><i class="d1"></i><i class="d2"></i><i class="d3"></i>' : ""}<div class="wg">${WC_ROWS.map((r) => [...r].map((ch) => `<span>${ch}</span>`).join("")).join("")}</div></div>`;
+      inst.st.cells = inst.c.querySelectorAll(".wg span"); inst.st.dots = inst.c.querySelectorAll(".wcl > i"); inst.st.k = "";
+      this.tick(inst);
+    },
+    tick(inst) {
+      const t = tparts(P(inst).tz), key = t.h + ":" + t.m;
+      if (key === inst.st.k) return;
+      inst.st.k = key;
+      const on = new Set();
+      for (const [r, a, b] of wordClockLit(t.h, t.m)) for (let c = a; c <= b; c++) on.add(r * 11 + c);
+      inst.st.cells.forEach((e, i) => e.classList.toggle("on", on.has(i)));
+      inst.st.dots.forEach((e, i) => e.classList.toggle("on", i < t.m % 5));
+    },
+  });
+
+  // ---------- BREATHE ----------
+  const BREATH = { box: [["Inspire", 4], ["Retiens", 4], ["Expire", 4], ["Retiens", 4]], relax: [["Inspire", 4], ["Retiens", 7], ["Expire", 8]], calm: [["Inspire", 5], ["Expire", 5]] };
+  def("breathe", {
+    name: "Respiration", cat: "tools", icon: "heart", desc: "Un cercle qui guide ta respiration pour te poser", frame: () => true,
+    variants: [{ v: "circle", label: "Cercle" }, { v: "flower", label: "Fleur" }, { v: "minimal", label: "Minimal" }],
+    defaults: { variant: "circle", pattern: "calm", size: 9, count: true },
+    style: { weight: 500, accent: "#7dd3fc", color2: "#c4b5fd" },
+    props: [{ k: "variant", t: "variants" }, { k: "pattern", l: "Rythme", t: "select", o: [["calm", "Cohérence cardiaque (5-5)"], ["box", "Carré (4-4-4-4)"], ["relax", "Détente (4-7-8)"]] }, { k: "size", l: "Taille", t: "range", min: 4, max: 24, step: 0.5, f: "em" }, { k: "count", l: "Secondes restantes", t: "toggle" }],
+    mount(inst) {
+      const p = P(inst), v = variant(inst);
+      const petals = v === "flower" ? Array.from({ length: 6 }, (_, i) => `<i style="--r:${i * 60}deg"></i>`).join("") : "";
+      inst.c.innerHTML = `<div class="br br-${v}" style="--sz:${p.size}em"><div class="orb">${petals}</div><div class="lbl"><b class="gt"></b><small></small></div></div>`;
+      inst.st.orb = inst.c.querySelector(".orb"); inst.st.b = inst.c.querySelector(".lbl b"); inst.st.sm = inst.c.querySelector(".lbl small"); inst.st.k = "";
+    },
+    onFrame(inst) {
+      const p = P(inst), seq = BREATH[p.pattern] || BREATH.calm, total = seq.reduce((a, x) => a + x[1], 0);
+      let t = (Date.now() / 1000) % total, i = 0;
+      while (t >= seq[i][1]) { t -= seq[i][1]; i++; }
+      const [name, len] = seq[i], f = t / len;
+      // size of the lungs: grows on "Inspire", shrinks on "Expire", holds in between
+      const ease = (x) => 0.5 - Math.cos(Math.PI * x) / 2;
+      let prev = 0; for (let j = 0; j < i; j++) prev = seq[j][0] === "Inspire" ? 1 : seq[j][0] === "Expire" ? 0 : prev;
+      if (i === 0 && seq[seq.length - 1][0] !== "Expire") prev = 0;
+      const k = name === "Inspire" ? ease(f) : name === "Expire" ? 1 - ease(f) : prev;
+      const tf = `scale(${(0.45 + k * 0.55).toFixed(4)})`;
+      if (tf !== inst.st.tf) { inst.st.orb.style.transform = tf; inst.st.tf = tf; }
+      const lab = name + "|" + (p.count ? Math.ceil(len - t) : "");
+      if (lab !== inst.st.k) { inst.st.k = lab; inst.st.b.textContent = name; inst.st.sm.textContent = p.count ? Math.ceil(len - t) + "" : ""; }
+    },
+  });
+
+  // ---------- WATER ----------
+  const dayKey = () => { const d = new Date(); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); };
+  def("water", {
+    name: "Hydratation", cat: "tools", icon: "heart", desc: "Coche tes verres d'eau de la journée", interactive: true, every: 60000,
+    variants: [{ v: "glasses", label: "Verres", s: GLASS }, { v: "bottle", label: "Bouteille" }, { v: "drops", label: "Gouttes" }],
+    defaults: { variant: "glasses", goal: 8, drank: 0, day: "", title: "Hydratation" },
+    style: { weight: 600, accent: "#38bdf8", size: 0.95 },
+    props: [{ k: "variant", t: "variants" }, { k: "goal", l: "Objectif", t: "range", min: 3, max: 15, step: 1, f: "int" }, { k: "title", l: "Titre", t: "text" }, { t: "hint", html: "Clique sur un verre pour le remplir ; le compteur repart à zéro chaque jour." }],
+    mount(inst) { inst.st.k = ""; this.tick(inst); },
+    tick(inst) {
+      const p = P(inst);
+      if (p.day !== dayKey()) { p.day = dayKey(); p.drank = 0; inst.st.k = ""; }
+      this.draw(inst);
+    },
+    act(inst, a) {
+      const p = P(inst), n = a === "add" ? (p.drank || 0) + 1 : +a;
+      if (!isFinite(n)) return;
+      p.drank = clamp(n === p.drank ? n - 1 : n, 0, p.goal);
+      p.day = dayKey(); inst.st.k = "";
+      this.draw(inst); inst.eng.persist();
+    },
+    draw(inst) {
+      const p = P(inst), v = variant(inst), n = clamp(p.drank || 0, 0, p.goal), goal = p.goal || 8, key = v + n + goal + p.title;
+      if (key === inst.st.k) return;
+      inst.st.k = key;
+      const head = `<div class="wt-h"><span class="gt">${esc(p.title || "")}</span><b class="gt">${n}/${goal}${n >= goal ? " ✓" : ""}</b></div>`;
+      if (v === "bottle") inst.c.innerHTML = `<div class="wt bottle ${n >= goal ? "full" : ""}">${head}<button class="btl" data-act="water:add" title="Un verre de plus"><i class="cap"></i><div class="body"><i class="lvl" style="height:${((n / goal) * 100).toFixed(1)}%"></i>${Array.from({ length: goal - 1 }, (_, i) => `<u style="bottom:${(((i + 1) / goal) * 100).toFixed(1)}%"></u>`).join("")}</div></button></div>`;
+      else inst.c.innerHTML = `<div class="wt ${v} ${n >= goal ? "full" : ""}">${head}<div class="gl">${Array.from({ length: goal }, (_, i) => `<button data-act="water:${i + 1}" class="${i < n ? "on" : ""}" title="${i + 1} verre${i ? "s" : ""}">${v === "drops" ? '<svg viewBox="0 0 24 30"><path d="M12 2 C12 2 3 13 3 19 a9 9 0 0 0 18 0 C21 13 12 2 12 2Z"/></svg>' : '<svg viewBox="0 0 24 30"><path d="M4 3 h16 l-2 24 h-12 z" class="g"/><path d="M5.2 12 h13.6 l-1.3 14 h-11 z" class="w"/></svg>'}</button>`).join("")}</div></div>`;
+    },
+  });
+
+  // ---------- BUDDY ----------
+  // a little kaomoji that lives on the desktop and reacts to the music, the time and how hot the PC runs
+  const BUDDY = {
+    sleep: ["(－_－) zzZ", "Je dors… réveille-moi demain"],
+    music: ["♪(๑ᴖ◡ᴖ๑)♪", "Trop bien ce son !"],
+    hot: ["(;´Д`) 💦", "Il fait chaud là-dedans…"],
+    busy: ["(ง •̀_•́)ง", "Le PC est à fond !"],
+    morning: ["(っ˘ω˘ς)", "Bien dormi ?"],
+    idle: ["(◕‿◕)", "Coucou !"],
+    pat: ["(˶˃ ᵕ ˂˶) ♡", "Hehe, merci !"],
+  };
+  def("buddy", {
+    name: "Compagnon", cat: "deco", icon: "sparkles", desc: "Un petit kaomoji qui réagit à ta musique et à ton PC", interactive: true, every: 1000, feeds: () => ["media", "sys"],
+    variants: [{ v: "bubble", label: "Bulle", s: { font: "M PLUS Rounded 1c", weight: 700 } }, { v: "face", label: "Visage seul", s: { font: "M PLUS Rounded 1c", weight: 700, size: 1.6 } }, { v: "card", label: "Carte", s: { ...GLASS, font: "M PLUS Rounded 1c", weight: 700 } }],
+    defaults: { variant: "bubble", name: "Hikari", talk: true },
+    style: { accent: "#f9a8d4" },
+    props: [{ k: "variant", t: "variants" }, { k: "name", l: "Son nom", t: "text" }, { k: "talk", l: "Bulle de texte", t: "toggle", show: (p) => p.variant !== "face" }, { t: "hint", html: "Clique dessus pour lui faire un câlin." }],
+    mount(inst) { inst.st.k = ""; this.tick(inst); },
+    data(inst) { this.tick(inst); },
+    act(inst) { inst.st.patUntil = Date.now() + 2200; inst.st.k = ""; this.tick(inst); },
+    mood(inst) {
+      if ((inst.st.patUntil || 0) > Date.now()) return "pat";
+      const h = new Date().getHours(), s = inst.eng.D.sys || {}, m = inst.eng.D.media || {};
+      if (s.gpuTemp >= 82) return "hot";
+      if (m.active && m.playing) return "music";
+      if (s.cpu >= 85 || s.gpu >= 90) return "busy";
+      if (h >= 1 && h < 6) return "sleep";
+      if (h >= 6 && h < 10) return "morning";
+      return "idle";
+    },
+    tick(inst) {
+      const p = P(inst), v = variant(inst), md = this.mood(inst), key = v + md + p.name + p.talk;
+      if (key === inst.st.k) return;
+      inst.st.k = key;
+      const [face, line] = BUDDY[md], talk = v !== "face" && p.talk;
+      inst.c.innerHTML = `<button class="bd bd-${v} m-${md}" data-act="buddy:pat" title="Un câlin ?">${talk ? `<div class="say">${esc(line)}</div>` : ""}<div class="fc gt">${esc(face)}</div>${v !== "face" && p.name ? `<small>${esc(p.name)}</small>` : ""}${md === "pat" ? '<i class="ht">♡</i><i class="ht">♡</i><i class="ht">♡</i>' : ""}</button>`;
+    },
+  });
+
+  // ---------- PARTICLES ----------
+  const PART = {
+    sakura: { n: 26, c: ["#fbcfe8", "#f9a8d4", "#fce7f3"] },
+    snow: { n: 60, c: ["#ffffff", "#e0f2fe"] },
+    stars: { n: 70, c: ["#ffffff", "#fef3c7", "#bae6fd"] },
+    fireflies: { n: 22, c: ["#fde047", "#bef264"] },
+  };
+  def("particles", {
+    name: "Particules", cat: "deco", icon: "sparkles", desc: "Pétales de sakura, neige, étoiles ou lucioles", frame: () => true, audio: (p) => !!p.music,
+    variants: [{ v: "sakura", label: "Sakura" }, { v: "snow", label: "Neige" }, { v: "stars", label: "Étoiles" }, { v: "fireflies", label: "Lucioles" }],
+    defaults: { variant: "sakura", w: 30, h: 18, density: 1, speed: 1, music: false },
+    style: { pad: 0 },
+    props: [
+      { k: "variant", t: "variants" },
+      { k: "w", l: "Largeur", t: "range", min: 4, max: 160, step: 1, f: "em" }, { k: "h", l: "Hauteur", t: "range", min: 4, max: 100, step: 1, f: "em" },
+      { k: "density", l: "Quantité", t: "range", min: 0.2, max: 3, step: 0.1, f: "x" }, { k: "speed", l: "Vitesse", t: "range", min: 0.2, max: 3, step: 0.1, f: "x" },
+      { k: "music", l: "Bouge avec la musique", t: "toggle" },
+    ],
+    mount(inst) {
+      const p = P(inst);
+      inst.c.innerHTML = `<canvas class="pt" style="width:${p.w}em;height:${p.h}em"></canvas>`;
+      inst.st.cv = inst.c.firstChild; inst.st.g = inst.st.cv.getContext("2d"); inst.st.ps = []; inst.st.kind = "";
+      inst.st.ro = new ResizeObserver((es) => { const r = es[es.length - 1].contentRect; inst.st.cw = r.width; inst.st.ch = r.height; });
+      inst.st.ro.observe(inst.st.cv);
+      inst.cleanup = () => inst.st.ro.disconnect();
+    },
+    spawn(kind, W, H, top) {
+      const r = Math.random, K = PART[kind];
+      return { x: r() * W, y: top ? -r() * H * 0.2 - 10 : r() * H, s: 0.5 + r(), a: r() * 6.28, va: (r() - 0.5) * 2, ph: r() * 6.28, c: K.c[Math.floor(r() * K.c.length)], vx: (r() - 0.5) * 0.4, vy: (r() - 0.5) * 0.4 };
+    },
+    onFrame(inst, dt) {
+      const p = P(inst), kind = variant(inst), K = PART[kind] || PART.sakura, cv = inst.st.cv, g = inst.st.g, eng = inst.eng;
+      const W = Math.round((inst.st.cw ?? cv.clientWidth) * eng.dpr), H = Math.round((inst.st.ch ?? cv.clientHeight) * eng.dpr);
+      if (!W || !H) return;
+      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; inst.st.kind = ""; }
+      const ps = inst.st.ps, n = Math.round(K.n * clamp(p.density || 1, 0.1, 4) * Math.sqrt((W * H) / (900 * 540 * eng.dpr * eng.dpr)));
+      if (inst.st.kind !== kind) { ps.length = 0; inst.st.kind = kind; }
+      while (ps.length < n) ps.push(this.spawn(kind, W, H, false));
+      ps.length = Math.min(ps.length, n);
+      const sp = (p.speed || 1) * Math.min(dt, 0.1) * 60, u = eng.dpr, beat = p.music ? eng.audio.sb : 0, t = performance.now() / 1000;
+      g.clearRect(0, 0, W, H);
+      for (let i = 0; i < ps.length; i++) {
+        const q = ps[i];
+        if (kind === "sakura") {
+          q.y += (0.6 + q.s * 0.5) * sp * u; q.x += (Math.sin(t * 0.9 + q.ph) * 0.6 + 0.35 + beat * 2) * sp * u; q.a += q.va * 0.03 * sp;
+          g.save(); g.translate(q.x, q.y); g.rotate(q.a); g.scale(1, 0.55 + Math.sin(t * 2 + q.ph) * 0.35);
+          g.fillStyle = q.c; g.globalAlpha = 0.85; g.beginPath(); g.ellipse(0, 0, 6 * q.s * u, 4 * q.s * u, 0, 0, 6.29); g.fill(); g.restore();
+        } else if (kind === "snow") {
+          q.y += (0.5 + q.s * 0.7) * sp * u; q.x += (Math.sin(t * 0.7 + q.ph) * 0.35 + beat) * sp * u;
+          g.globalAlpha = 0.5 + q.s * 0.3; g.fillStyle = q.c; g.beginPath(); g.arc(q.x, q.y, (1.2 + q.s * 1.6) * u, 0, 6.29); g.fill();
+        } else if (kind === "stars") {
+          const tw = 0.35 + 0.65 * Math.abs(Math.sin(t * (0.6 + q.s) + q.ph)), r = (0.6 + q.s * 1.1 + beat * 1.5) * u;
+          g.globalAlpha = tw; g.fillStyle = q.c; g.beginPath(); g.arc(q.x, q.y, r, 0, 6.29); g.fill();
+          if (q.s > 1.3) { g.globalAlpha = tw * 0.5; g.fillRect(q.x - r * 4, q.y - 0.5 * u, r * 8, u); g.fillRect(q.x - 0.5 * u, q.y - r * 4, u, r * 8); }
+        } else {
+          q.vx += (Math.random() - 0.5) * 0.05 * sp; q.vy += (Math.random() - 0.5) * 0.05 * sp; q.vx *= 0.98; q.vy *= 0.98;
+          q.x += q.vx * sp * u; q.y += q.vy * sp * u;
+          const gl = (0.25 + 0.75 * Math.max(0, Math.sin(t * 1.3 + q.ph))) * (1 + beat), r = 7 * u * (0.6 + q.s * 0.4);
+          const rg = g.createRadialGradient(q.x, q.y, 0, q.x, q.y, r);
+          rg.addColorStop(0, q.c); rg.addColorStop(1, "rgba(0,0,0,0)");
+          g.globalAlpha = clamp(gl, 0, 1); g.fillStyle = rg; g.fillRect(q.x - r, q.y - r, r * 2, r * 2);
+          if (q.x < -20) q.x = W + 10; if (q.x > W + 20) q.x = -10; if (q.y < -20) q.y = H + 10; if (q.y > H + 20) q.y = -10;
+        }
+        if (kind === "sakura" || kind === "snow") { if (q.y > H + 15 || q.x > W + 20) { ps[i] = this.spawn(kind, W, H, true); if (Math.random() < 0.3) ps[i].x = -10; } }
+      }
+      g.globalAlpha = 1;
     },
   });
 
