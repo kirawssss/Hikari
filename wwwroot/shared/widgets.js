@@ -1682,6 +1682,34 @@
     },
   });
 
+  // ---------- CUTOUT ----------
+  // Freehand outlines drawn over the wallpaper (a character, a building…): every widget BELOW the cutout in the
+  // layers is hidden inside them, as if it passed behind the picture. The engine does the masking (see Engine.restack).
+  def("cutout", {
+    name: "Découpe", cat: "deco", icon: "image", desc: "Fait passer tes widgets derrière ton personnage",
+    defaults: { shapes: [], soft: 0.5 },
+    style: { bg: "none", pad: 0, enter: "none" },
+    props: [
+      { k: "shapes", t: "cutdraw" },
+      { k: "soft", l: "Bords adoucis", t: "range", min: 0, max: 3, step: 0.1, f: "x" },
+      { t: "hint", html: "Les widgets placés <b>sous</b> la découpe dans « Calques » passent derrière les zones tracées. Monte un widget au-dessus de la découpe pour qu'il reste devant. La découpe suit les mouvements du fond (parallaxe, zoom)." },
+    ],
+    mount(inst) {
+      const n = (P(inst).shapes || []).length;
+      inst.c.innerHTML = `<div class="cut-chip">${ico("edit")}<span>Découpe · ${n ? n + " zone" + (n > 1 ? "s" : "") : "rien de tracé"}</span></div>`;
+    },
+  });
+  /** Smooth closed path, in a 1000 × 1000 box, through normalized points [[x, y], …]. */
+  function cutPath(pts) {
+    if (!pts || pts.length < 3) return "";
+    const q = pts.map(([x, y]) => [x * 1000, y * 1000]), n = q.length, f = (v) => v.toFixed(1);
+    const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    let d = `M${f(mid(q[n - 1], q[0])[0])} ${f(mid(q[n - 1], q[0])[1])}`;
+    for (let i = 0; i < n; i++) { const m = mid(q[i], q[(i + 1) % n]); d += `Q${f(q[i][0])} ${f(q[i][1])} ${f(m[0])} ${f(m[1])}`; }
+    return d + "Z";
+  }
+  HW.cutPath = cutPath;
+
   // ---------- CUSTOM HTML ----------
   const HTML_TEMPLATE = `<div class="box">
   <div id="t" class="time">--:--</div>
@@ -1783,6 +1811,11 @@ hikari.on("media", (m) => {
       new ResizeObserver((es) => { const r = es[es.length - 1].contentRect; this.lw = r.width; this.lh = r.height; }).observe(this.layer);
       this.timers = {};
       this.mediaAt = 0;
+      // widgets that pass behind cutouts live in nested masked boxes, one per cutout (see updateCut)
+      this.cuts = []; this.cutPool = [];
+      this.cutOv = document.createElementNS("http://www.w3.org/2000/svg", "svg"); this.cutOv.setAttribute("class", "wcutov");
+      this.cutOv.setAttribute("viewBox", "0 0 1000 1000"); this.cutOv.setAttribute("preserveAspectRatio", "none");
+      this.layer.append(this.cutOv);
     }
 
     setUnit(u) { this.u = u; this.layer.style.setProperty("--u", String(u)); this.dpr = window.devicePixelRatio || 1; }
@@ -1818,7 +1851,7 @@ hikari.on("media", (m) => {
       }
       for (const [, i] of this.inst) {
         const g = i.w.g && this.groups.get(i.w.g);
-        const parent = g ? g.box : this.layer;
+        const parent = g ? g.box : this.homeOf(i.w);
         if (i.el.parentNode !== parent) parent.appendChild(i.el);
         // a widget that just joined or left a group: its own motion is switched off or back on
         const grouped = !!g;
@@ -1865,9 +1898,74 @@ hikari.on("media", (m) => {
     }
 
     restack() {
-      this.list.forEach((w2, i) => { const it = this.inst.get(w2.id); if (it) it.el.style.zIndex = String(i + 1); });
+      this.updateCut();
+      this.list.forEach((w2, i) => {
+        const it = this.inst.get(w2.id); if (!it) return;
+        it.el.style.zIndex = String(i + 1);
+        if (!it.grouped) { const home = this.homeOf(w2); if (it.el.parentNode !== home) home.appendChild(it.el); }
+      });
       // a group sits at the height of its highest member
-      if (this.groups) for (const [gid, g] of this.groups) g.root.style.zIndex = String(this.list.reduce((m, w2, i) => (w2.g === gid ? i + 1 : m), 0));
+      if (this.groups) for (const [gid, g] of this.groups) {
+        const top = this.list.reduce((m, w2, i) => (w2.g === gid ? i + 1 : m), 0);
+        g.root.style.zIndex = String(top);
+        const home = this.homeAt(top - 1);
+        if (g.root.parentNode !== home) home.appendChild(g.root);
+      }
+      // boxes of cutouts that are gone are empty by now
+      for (const el of this.cutPool) if (!this.cuts.some((c) => c.el === el) && el.parentNode) el.remove();
+    }
+
+    // ---------------- cutouts ----------------
+    // Each cutout is one plane of the wallpaper. A widget is hidden by every cutout above it in the layers:
+    // the boxes nest (top cutout outermost), so their masks add up.
+    homeAt(i) { const c = this.cuts.find((x) => x.idx > i); return c ? c.el : this.layer; }
+    homeOf(w2) { return this.homeAt(this.list.indexOf(w2)); }
+    updateCut() {
+      const W = this.lw ?? this.layer.clientWidth, H = this.lh ?? this.layer.clientHeight, ar = W > 0 && H > 0 ? W / H : 16 / 9;
+      const cuts = [];
+      this.list.forEach((w2, i) => {
+        if (w2.type !== "cutout" || w2.hidden) return;
+        const ds = ((w2.p && w2.p.shapes) || []).map(cutPath).filter(Boolean);
+        if (ds.length) cuts.push({ idx: i, ds, soft: num(w2.p.soft, 0.5) });
+      });
+      const key = JSON.stringify(cuts) + Math.round(ar * 100);
+      if (key === this.cutKey) return;
+      this.cutKey = key;
+      this.cutOv.innerHTML = cuts.map((c, k) => c.ds.map((d) => `<path d="${d}" class="c${k % 4}"/>`).join("")).join("");
+      cuts.forEach((c, k) => {
+        const el = (c.el = this.cutPool[k] ||= Object.assign(document.createElement("div"), { className: "wback" }));
+        el.style.zIndex = String(c.idx + 1);
+        // an image opaque everywhere but inside the shapes; the blur is corrected for the screen's proportions
+        const blur = c.soft > 0 ? `<filter id='b' x='-20%' y='-20%' width='140%' height='140%'><feGaussianBlur stdDeviation='${(c.soft * 2.2).toFixed(2)} ${(c.soft * 2.2 * ar).toFixed(2)}'/></filter>` : "";
+        const holes = c.ds.map((d) => `<path d='${d}' fill='black'${blur ? " filter='url(%23b)'" : ""}/>`).join("");
+        const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 1000' preserveAspectRatio='none'><defs>${blur}<mask id='m' maskUnits='userSpaceOnUse' x='0' y='0' width='1000' height='1000'><rect width='1000' height='1000' fill='white'/>${holes}</mask></defs><rect width='1000' height='1000' fill='black' mask='url(%23m)'/></svg>`;
+        el.style.maskImage = el.style.webkitMaskImage = `url("data:image/svg+xml,${svg.replace(/</g, "%3C").replace(/>/g, "%3E").replace(/ /g, "%20")}")`;
+        el.style.maskRepeat = el.style.webkitMaskRepeat = "no-repeat";
+      });
+      // nest: the highest cutout's box sits in the layer, each lower one inside the box above it
+      for (let k = cuts.length - 1; k >= 0; k--) {
+        const parent = k === cuts.length - 1 ? this.layer : cuts[k + 1].el;
+        if (cuts[k].el.parentNode !== parent) parent.insertBefore(cuts[k].el, parent.firstChild);
+      }
+      this.cuts = cuts;
+      this.cutOn = cuts.length > 0; this.cutTf = "";
+      this.moveCut();
+    }
+    /** The shapes stay glued to the wallpaper: same zoom and shift as the picture (parallax, ken burns…). */
+    moveCut() {
+      if (!this.cutOn) return;
+      const bg = this.bg, W = this.lw ?? this.layer.clientWidth, H = this.lh ?? this.layer.clientHeight;
+      const s = bg ? bg.s : 1, tx = bg ? bg.tx : 0, ty = bg ? bg.ty : 0;
+      const k = `${(W * s).toFixed(1)}|${(H * s).toFixed(1)}|${(W / 2 - (W * s) / 2 + tx).toFixed(1)}|${(H / 2 - (H * s) / 2 + ty).toFixed(1)}`;
+      if (k === this.cutTf) return;
+      this.cutTf = k;
+      const [sw, sh, px, py] = k.split("|");
+      for (const c of this.cuts) {
+        const b = c.el.style;
+        b.maskSize = b.webkitMaskSize = `${sw}px ${sh}px`;
+        b.maskPosition = b.webkitMaskPosition = `${px}px ${py}px`;
+      }
+      this.cutOv.style.transform = `translate(${px}px, ${py}px) scale(${s.toFixed(4)})`;
     }
 
     mount(w2, idx, noEnter, replace) {
@@ -1999,6 +2097,7 @@ hikari.on("media", (m) => {
     frame(dt) {
       this.audio.sb += (this.audio.bass - this.audio.sb) * Math.min(1, dt * 12);
       const bg = this.bg;
+      if (this.cutOn) this.moveCut();
       if (this.groups) for (const [, g] of this.groups) {
         // the whole group: same wallpaper motion, same depth, same beat, so its members never drift apart
         const m = g.m || this.groupMotion(g.id);

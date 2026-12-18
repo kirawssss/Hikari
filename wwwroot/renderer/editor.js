@@ -55,7 +55,7 @@
     if (E.saveTimer) { flushSave(); }
     window.removeEventListener("keydown", onKey, true);
     window.removeEventListener("resize", onResize);
-    document.body.classList.remove("editing", "ed-desk", "ed-studio", "ed-test", "ed-clean", "ed-nosel", "ed-nopanels");
+    document.body.classList.remove("editing", "ed-desk", "ed-studio", "ed-test", "ed-clean", "ed-nosel", "ed-nopanels", "ed-drawing");
     if (root) root.remove();
     root = null; E = null;
     R && R.fit(null);
@@ -513,6 +513,7 @@
     const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (k === "escape") {
+      if (E.drawEnd) { E.drawEnd(); e.preventDefault(); return; }
       if ($(".ed-modal")) { $(".ed-modal").remove(); return; }
       if (typing) { t.blur(); return; }
       if (E.sel.length) select([]);
@@ -690,6 +691,60 @@
     }
     return el;
   }
+  // ---------------- cutout drawing ----------------
+  function cutTools(w) {
+    const n = (w.p.shapes || []).length;
+    const box = h(`<div class="ec-cut"><div class="ec-note">${ico("edit")}<span><b>${n ? n + " zone" + (n > 1 ? "s" : "") + " tracée" + (n > 1 ? "s" : "") : "Aucune zone pour l'instant"}.</b> Trace le contour de ce qui doit passer devant tes widgets (ton personnage, un arbre…). Tu peux tracer plusieurs zones.</span></div><div class="ec-row"></div></div>`);
+    const row = $(".ec-row", box);
+    row.append(
+      btn(E.drawEnd ? "Terminer" : "Tracer une zone", E.drawEnd ? "check" : "edit", () => (E.drawEnd ? E.drawEnd() : drawCut(w)), "primary"),
+      btn("Annuler la dernière", "reset", () => { if (!n) return; snapshot(); w.p.shapes = w.p.shapes.slice(0, -1); changed(w, "full"); renderRight(); }, n ? "" : "dim"),
+      btn("Tout effacer", "minus", () => { if (!n) return; snapshot(); w.p.shapes = []; changed(w, "full"); renderRight(); }, n ? "danger" : "dim"),
+    );
+    return box;
+  }
+  /** Freehand drawing over the wallpaper: each stroke, closed on release, becomes one zone of the cutout. */
+  function drawCut(w) {
+    if (E.drawEnd) return;
+    const r = R.area.getBoundingClientRect();
+    const ov = h(`<div id="ed-draw"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none"><path/></svg><div class="ed-draw-tip">${ico("edit")}<span>Trace le contour en gardant le clic enfoncé, relâche pour fermer la zone. <b>Échap</b> ou « Terminer » quand tu as fini.</span></div></div>`);
+    Object.assign(ov.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+    const path = $("path", ov);
+    let pts = null, last = null;
+    const norm = (e) => [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)];
+    const show = () => { path.setAttribute("d", pts && pts.length > 1 ? "M" + pts.map(([x, y]) => `${(x * 1000).toFixed(1)} ${(y * 1000).toFixed(1)}`).join("L") : ""); };
+    ov.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target.closest(".ed-draw-tip")) return;
+      e.preventDefault(); e.stopPropagation();
+      ov.setPointerCapture(e.pointerId);
+      pts = [norm(e)]; last = [e.clientX, e.clientY]; show();
+    });
+    ov.addEventListener("pointermove", (e) => {
+      if (!pts) return;
+      // a point every few pixels: smooth enough, and the saved outline stays small
+      if (Math.hypot(e.clientX - last[0], e.clientY - last[1]) < 4) return;
+      last = [e.clientX, e.clientY]; pts.push(norm(e)); show();
+    });
+    const finish = () => {
+      if (!pts) return;
+      const z = pts; pts = null; show();
+      if (z.length < 6) return toast("Trace un contour un peu plus grand", "x");
+      snapshot();
+      w.p.shapes = (w.p.shapes || []).concat([z.map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)])]);
+      changed(w, "full"); renderRight();
+      toast("Zone ajoutée : les widgets sous la découpe passent derrière", "check");
+    };
+    ov.addEventListener("pointerup", finish);
+    ov.addEventListener("pointercancel", finish);
+    // under the panels (they float over the screen on the desktop), so « Terminer » stays reachable
+    root.insertBefore(ov, $("#ed-left", root));
+    const done = btn("Terminer", "check", () => E.drawEnd && E.drawEnd(), "primary");
+    $(".ed-draw-tip", ov).appendChild(done);
+    document.body.classList.add("ed-drawing");
+    E.drawEnd = () => { ov.remove(); document.body.classList.remove("ed-drawing"); E.drawEnd = null; renderRight(); };
+    renderRight();
+  }
+
   function btn(label, icon, onClick, cls = "") { const b = h(`<button class="ec-btn ${cls}">${icon ? ico(icon) : ""}<span>${esc(label)}</span></button>`); b.onclick = onClick; return b; }
   function sect(t) { return h(`<div class="ec-sect">${esc(t)}</div>`); }
 
@@ -993,6 +1048,7 @@
           add(sect("Réglages"));
           continue;
         }
+        if (f.t === "cutdraw") { add(cutTools(w)); continue; }
         if (f.t === "hint") { const el = h(`<div class="ec-note">${f.html}</div>`); if (f.action) el.appendChild(btn(f.action[1], "folder", () => R.call(f.action[0], {}))); add(el); continue; }
         add(field(f, w.p[f.k], setP(f.k), w));
       }
