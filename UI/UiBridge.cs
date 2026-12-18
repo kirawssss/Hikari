@@ -148,6 +148,9 @@ internal sealed class UiBridge : IDisposable
         try { _core.PostWebMessageAsJson(Json.Serialize(new { t = "reply", id, ok, data, error })); } catch { }
     }
 
+    /// <summary>Discover with « Sans IA »: wallpapers that say they were made with AI are left out.</summary>
+    private IEnumerable<RemoteItem> NoAi(IEnumerable<RemoteItem> items) => _mgr.Settings.HideAi ? items.Where(r => !Sources.LooksAi(r)) : items;
+
     private List<object> Shape(IEnumerable<RemoteItem> items) => items.Select(r => (object)new
     {
         r.Source, r.RemoteId, r.Title, r.Type, r.Thumb, r.Preview, r.Url, r.Width, r.Height, r.Author, r.Page, r.Via,
@@ -256,14 +259,14 @@ internal sealed class UiBridge : IDisposable
                     var stream = Int(a, "stream", 0);
                     Action<SearchResult>? part = stream == 0 ? null : r =>
                     {
-                        var items = Shape(r.Items);
+                        var items = Shape(NoAi(r.Items));
                         _window.Dispatcher.InvokeAsync(() => { if (!token.IsCancellationRequested) Emit("searchPart", new { stream, items }); });
                     };
                     res = await _sources.SearchAsync(source, query, page, orientation, Str(a, "sort", "top"), token, part);
                 }
                 return new
                 {
-                    items = Shape(res.Items),
+                    items = Shape(NoAi(res.Items)),
                     res.HasMore, res.Error, res.Down,
                 };
             }

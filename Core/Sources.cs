@@ -153,8 +153,10 @@ public sealed partial class Sources
 
         using var doc = await GetJson(url, null, ct);
         var res = new SearchResult();
+        var keys = new Dictionary<string, string>();
         foreach (var d in doc.RootElement.GetProperty("data").EnumerateArray())
         {
+            keys[d.GetProperty("id").GetString()!] = SortKey(d, sorting);
             var tags = d.TryGetProperty("tags", out var t) && t.ValueKind == JsonValueKind.Array
                 ? string.Join(", ", t.EnumerateArray().Take(3).Select(x => x.GetProperty("name").GetString())) : "";
             res.Items.Add(new RemoteItem
@@ -175,8 +177,65 @@ public sealed partial class Sources
         }
         var meta = doc.RootElement.GetProperty("meta");
         res.HasMore = meta.GetProperty("current_page").GetInt32() < meta.GetProperty("last_page").GetInt32();
+        if (s.HideAi && res.Items.Count > 0 && !string.IsNullOrWhiteSpace(s.WallhavenKey))
+        {
+            // Without a key Wallhaven already leaves AI art out; with one it follows the account's own setting. Then the
+            // pictures tagged « AI art » are listed in the same order as the results, as far as this page goes, and taken out.
+            var aiUrl = Rx.Replace(url, "&q=[^&]*", "") + "&q=" + Uri.EscapeDataString("id:" + WallhavenAiTag);
+            aiUrl = Rx.Replace(aiUrl, "&page=\\d+", "");
+            if (sorting == "random") aiUrl = aiUrl.Replace("sorting=random", "sorting=favorites");
+            var last = sorting == "random" ? null : keys[res.Items[^1].RemoteId];
+            var ai = await WallhavenAiIds(aiUrl, sorting == "random" ? "favorites" : sorting, last, ct);
+            res.Items.RemoveAll(i => ai.Contains(i.RemoteId));
+        }
         return res;
     }
+
+    private const int WallhavenAiTag = 133451; // « AI art »
+    private sealed class AiList { public readonly HashSet<string> Ids = new(); public int Pages; public bool Done; public string? Last; public readonly SemaphoreSlim Lock = new(1, 1); }
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, AiList> AiLists = new();
+
+    /// <summary>What the results are ordered by, comparable as text (numbers padded).</summary>
+    private static string SortKey(JsonElement d, string sorting) => sorting switch
+    {
+        "date_added" => d.TryGetProperty("created_at", out var c) ? c.GetString() ?? "" : "",
+        "views" => (d.TryGetProperty("views", out var v) ? v.GetInt64() : 0).ToString("D12"),
+        _ => (d.TryGetProperty("favorites", out var f) ? f.GetInt64() : 0).ToString("D12"),
+    };
+
+    /// <summary>The AI pictures of a search, read page by page (and kept) until past the given sort key.
+    /// Without a key (random order), the most favourited ones.</summary>
+    private async Task<HashSet<string>> WallhavenAiIds(string baseUrl, string sorting, string? until, CancellationToken ct)
+    {
+        var list = AiLists.GetOrAdd(baseUrl, _ => new AiList());
+        await list.Lock.WaitAsync(ct);
+        try
+        {
+            for (int n = 0; n < 6 && !list.Done; n++)
+            {
+                if (list.Pages > 0 && (until == null ? list.Pages >= 3 : string.CompareOrdinal(list.Last, until) < 0)) break;
+                using var doc = await GetJson(baseUrl + "&page=" + (list.Pages + 1), null, ct);
+                foreach (var d in doc.RootElement.GetProperty("data").EnumerateArray())
+                {
+                    list.Ids.Add(d.GetProperty("id").GetString()!);
+                    list.Last = SortKey(d, sorting);
+                }
+                list.Pages++;
+                var meta = doc.RootElement.GetProperty("meta");
+                list.Done = meta.GetProperty("current_page").GetInt32() >= meta.GetProperty("last_page").GetInt32();
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e) { Paths.Log("Wallhaven AI list: " + e.Message); }
+        finally { list.Lock.Release(); }
+        return list.Ids;
+    }
+
+    // Words the other sites put on AI pictures. Kept strict: « Ai » alone is also a name (Hoshino Ai, Enma Ai).
+    private static readonly Rx AiWords = new(@"[(\[]\s*ai\s*[)\]]|\b(?:ai[\s_-]*(?:generated|art|artwork|image|illustration|wallpaper|made|created|render|girl|boy|woman|man|waifu|anime|portrait|character)|generated[\s_-]+(?:by|with)[\s_-]+ai|made[\s_-]+(?:by|with)[\s_-]+ai|midjourney|stable[\s_-]*diffusion|dall[\s_-]*e|novelai|niji[\s_-]*journey|leonardo[\s_-]*ai|firefly[\s_-]*ai)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    /// <summary>True for a wallpaper that says it was made with AI (title or page address).</summary>
+    public static bool LooksAi(RemoteItem r) => AiWords.IsMatch(r.Title ?? "") || AiWords.IsMatch((r.Page ?? "").Replace('-', ' ').Replace('/', ' '));
 
     // ---------------- MotionBGs (live wallpapers) ----------------
     // Used with the permission of motionbgs.com (December 2026), on the condition that every wallpaper says it comes

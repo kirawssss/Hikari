@@ -96,6 +96,8 @@ public sealed class AppSettings
     /// <summary>Look for a new release on GitHub about once a day.</summary>
     public bool AutoUpdate { get; set; } = true;
     public bool AnimeNsfwFilter { get; set; } = true;
+    /// <summary>Discover leaves out wallpapers made with AI.</summary>
+    public bool HideAi { get; set; }
     /// <summary>"Pour toi": learn from what the user looks at, downloads and keeps (stays on this PC).</summary>
     public bool Personalize { get; set; } = true;
     /// <summary>Ctrl+Alt+→ next wallpaper, Ctrl+Alt+Space pause, Ctrl+Alt+F favourite, from anywhere in Windows.</summary>

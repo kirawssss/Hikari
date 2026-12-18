@@ -689,7 +689,7 @@
   ];
   const PEOPLE = /\b(girls?|boys?|wom[ae]n|m[ae]n|guys?|lady|ladies|kids?|child(ren)?|people|person|characters?|waifu|husbando|princess|prince|warrior|samurai|ninja|knight|witch|maid|idol|selfie|portrait|face|couple|hero(ine)?|villain|soldier|elf|mage|chan|kun|san|loli|cosplay)\b/i;
   const effQuery = (d) => [d.query, d.filters.color, d.filters.tone].filter(Boolean).join(" ");
-  const filterCount = (d) => (d.filters.color ? 1 : 0) + (d.filters.tone ? 1 : 0) + (d.filters.noPeople ? 1 : 0);
+  const filterCount = (d) => (d.filters.color ? 1 : 0) + (d.filters.tone ? 1 : 0) + (d.filters.noPeople ? 1 : 0) + (st.settings.hideAi ? 1 : 0);
   function openFilters(anchor, onChange) {
     const d = st.discover, f = d.filters;
     $(".filters-pop")?.remove();
@@ -698,7 +698,8 @@
       <div class="swatches">${COLORS.map((c) => `<button class="sw ${f.color === c.v ? "on" : ""}" data-c="${c.v}" title="${c.label}" aria-label="${c.label}" aria-pressed="${f.color === c.v}" style="background:${c.c}"></button>`).join("")}</div>
       <div class="section-title">Ambiance</div>
       <div class="tones"><button class="chip ${f.tone === "bright" ? "on" : ""}" data-t="bright">${icon("sun")}Clair</button><button class="chip ${f.tone === "dark" ? "on" : ""}" data-t="dark">${icon("moon")}Sombre</button></div>
-      <label class="np"><input type="checkbox" ${f.noPeople ? "checked" : ""}><span>Sans personnage</span></label>
+      <label class="np"><input type="checkbox" data-np ${f.noPeople ? "checked" : ""}><span>Sans personnage</span></label>
+      <label class="np" title="Cache les fonds d'écran faits avec une IA (gardé pour les prochaines fois)"><input type="checkbox" data-ai ${st.settings.hideAi ? "checked" : ""}><span>Sans IA</span></label>
       <div class="fp-foot"><button class="btn sm ghost" data-reset>Tout effacer</button></div></div>`);
     const r = anchor.getBoundingClientRect();
     Object.assign(pop.style, { left: Math.min(innerWidth - 300, r.left) + "px", top: r.bottom + 8 + "px" });
@@ -707,9 +708,10 @@
       const sw = e.target.closest("[data-c]"), tn = e.target.closest("[data-t]");
       if (sw) { f.color = f.color === sw.dataset.c ? "" : sw.dataset.c; changed(); }
       else if (tn) { f.tone = f.tone === tn.dataset.t ? "" : tn.dataset.t; changed(); }
-      else if (e.target.closest("[data-reset]")) { Object.assign(f, { color: "", tone: "", noPeople: false }); changed(); }
+      else if (e.target.closest("[data-reset]")) { Object.assign(f, { color: "", tone: "", noPeople: false }); (st.settings.hideAi ? setHideAi(false) : Promise.resolve()).then(changed); }
     });
-    $("input", pop).addEventListener("change", (e) => { f.noPeople = e.target.checked; changed(); });
+    $("[data-np]", pop).addEventListener("change", (e) => { f.noPeople = e.target.checked; changed(); });
+    $("[data-ai]", pop).addEventListener("change", async (e) => { await setHideAi(e.target.checked); changed(); });
     document.body.appendChild(pop);
     const away = (e) => { if (!pop.contains(e.target) && e.target !== anchor && !anchor.contains(e.target)) { pop.remove(); removeEventListener("pointerdown", away, true); removeEventListener("keydown", esc_, true); } };
     const esc_ = (e) => { if (e.key === "Escape") { pop.remove(); anchor.focus(); removeEventListener("keydown", esc_, true); } };
@@ -717,6 +719,12 @@
     $("button", pop).focus();
   }
 
+  /** « Sans IA » is kept between sessions: it is a setting, saved before the next search runs. */
+  async function setHideAi(v) {
+    st.settings.hideAi = v;
+    try { const s = await call("saveSettings", { settings: st.settings }); if (s) Object.assign(st.settings, s); } catch (err) { toast(err.message, "err", "x"); }
+    toast(v ? "Les fonds faits avec une IA sont masqués" : "Les fonds IA sont de nouveau affichés", "ok", "filter");
+  }
   function resetDiscover() { Object.assign(st.discover, { page: 1, items: [], hasMore: false, error: null }); st.discover.token++; }
   const personalize = () => st.settings.personalize !== false;
   const tagsOf = (d) => d.source === "foryou" ? TAGS["all" + d.kind] : TAGS[d.source] || [];
