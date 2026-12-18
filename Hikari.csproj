@@ -12,7 +12,7 @@
     <RootNamespace>Hikari</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>wwwroot\icon.ico</ApplicationIcon>
-    <Version>1.4.11</Version>
+    <Version>1.4.12</Version>
     <Product>Hikari</Product>
     <Description>Fonds d'Ã©cran animÃ©s</Description>
     <SatelliteResourceLanguages>fr;en</SatelliteResourceLanguages>
