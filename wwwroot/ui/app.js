@@ -518,15 +518,22 @@
     "Fighting !", "La meilleure des barres ♡", "Presque !", "Trop forte !", "Vas-y vas-y !", "Fière de toi ♡"];
   const CHEER_FACES = ["(˶˃ ᵕ ˂˶)", "(๑˃ᴗ˂)ﻭ", "٩(ˊᗜˋ*)و", "(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧", "(｡•̀ᴗ-)✧", "(*˘︶˘*).｡.:*♡", "ᕙ( •̀ ᗜ •́ )ᕗ", "(⸝⸝> ᴗ •⸝⸝)", "( ˶ˆᗜˆ˵ )", "(っ˘ω˘ς )", "ʕ•ᴥ•ʔ♡", "(≧◡≦) ♡"];
   const cheerBtn = () => `<button class="cheer" type="button" data-cheer title="Ça ne change rien à la barre, mais ça lui fait plaisir">♡ Encourager la barre</button>`;
-  let combo = 0, comboAt = 0, cheerAudio = null;
+  let combo = 0, comboAt = 0, cheerAudio = null, cheerOut = null;
+  // An autoclicker can press hundreds of times a second: every press counts in the combo, but the effects are
+  // gathered once per frame and spaced out (a few words, sounds and sparkles a second, a fixed number on screen),
+  // so spamming the button costs no more than pressing it fast by hand.
+  const CHEER_MAX_POPS = 8, CHEER_MAX_SPARKS = 30, CHEER_POP_GAP = 90, CHEER_SOUND_GAP = 70, CHEER_SPARK_GAP = 50;
+  let cheerPending = 0, cheerFrom = null, cheerRaf = 0, lastPop = 0, lastSound = 0, lastSpark = 0, lastHop = 0;
+  const cheerPops = [], cheerSparks = [];
+  const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   // a tiny cute "pop-bling", made on the spot (no sound file): two soft bell notes going up, a little higher with
   // every step of the combo, and a sparkle on top at 5 and 10
-  function cheerSound() {
+  function cheerSound(milestone) {
     try {
       const ac = cheerAudio ||= new (window.AudioContext || window.webkitAudioContext)();
       if (ac.state === "suspended") ac.resume();
       const t0 = ac.currentTime, step = Math.min(combo - 1, 12);
-      const out = ac.createGain(); out.gain.value = 0.16; out.connect(ac.destination);
+      const out = cheerOut ||= (() => { const g = ac.createGain(); g.gain.value = 0.16; g.connect(ac.destination); return g; })();
       const note = (freq, at, len, type = "sine", vol = 1) => {
         const o = ac.createOscillator(), g = ac.createGain();
         o.type = type; o.frequency.setValueAtTime(freq, t0 + at);
@@ -540,49 +547,83 @@
       note(base, 0, 0.16, "triangle", 0.9);                      // "pop"
       note(base * 1.5, 0.07, 0.22, "sine", 0.7);                 // "bling" a fifth above
       note(base * 3, 0.07, 0.12, "sine", 0.15);                  // a little shine
-      if (combo === 5 || combo === 10 || (combo > 10 && combo % 5 === 0))
+      if (milestone)
         [0, 0.06, 0.12, 0.18].forEach((d, i) => note(base * 2 * Math.pow(2, i * 4 / 12), 0.2 + d, 0.18, "sine", 0.5));
     } catch { }
   }
+  // keeps at most `max` effects of one kind on screen: the oldest goes first
+  function cheerKeep(list, el, max) {
+    list.push(el);
+    el.addEventListener("animationend", () => { el.remove(); const i = list.indexOf(el); if (i >= 0) list.splice(i, 1); }, { once: true });
+    while (list.length > max) list.shift().remove();
+  }
   function cheer(from) {
-    const now = performance.now();
-    combo = now - comboAt < 2200 ? combo + 1 : 1;
+    cheerPending++; cheerFrom = from;
+    if (!cheerRaf) cheerRaf = requestAnimationFrame(cheerFrame);
+  }
+  function cheerFrame() {
+    cheerRaf = 0;
+    const presses = cheerPending, from = cheerFrom;
+    cheerPending = 0; cheerFrom = null;
+    const now = performance.now(), before = now - comboAt < 2200 ? combo : 0;
+    combo = before + presses;
     comboAt = now;
-    cheerSound();
+    if (!from || !from.isConnected) return;
+    // the sparkle on top of the sound at 5, 10, 15… even when several presses land in the same frame
+    const milestone = combo >= 5 && Math.floor(combo / 5) > Math.floor(before / 5);
+    if (now - lastSound >= CHEER_SOUND_GAP || milestone) { lastSound = now; cheerSound(milestone); }
     let layer = $("#cheers");
     if (!layer) { layer = h(`<div id="cheers" aria-hidden="true"></div>`); document.body.appendChild(layer); }
     const r = from.getBoundingClientRect(), W = innerWidth, H = innerHeight;
     const pick = (a) => a[Math.floor(Math.random() * a.length)];
-    // around the button, on its left or right in turn, never off the window; the combo stays above them all
-    const side = combo % 2 ? -1 : 1, ang = (0.15 + Math.random() * 0.55) * Math.PI, dist = 150 + Math.random() * 90;
-    const x = Math.max(150, Math.min(W - 150, r.left + r.width / 2 + side * Math.abs(Math.cos(ang)) * dist * 1.6));
-    const y = Math.max(140, Math.min(H - 80, r.top - Math.sin(ang) * dist * 0.7));
-    const size = Math.min(1.6, 1 + combo * 0.06);
-    const pop = h(`<div class="cheer-pop"><b></b><span></span></div>`);
-    $("b", pop).textContent = pick(CHEER_WORDS);
-    $("span", pop).textContent = pick(CHEER_FACES);
-    pop.style.cssText = `left:${x}px;top:${y}px;--rot:${(Math.random() * 24 - 12).toFixed(1)}deg;--s:${size}`;
-    layer.appendChild(pop);
-    setTimeout(() => pop.remove(), 1700);
+    const still = calm();
+    if (now - lastPop >= CHEER_POP_GAP) {
+      lastPop = now;
+      // around the button, on its left or right in turn, never off the window; the combo stays above them all
+      const side = combo % 2 ? -1 : 1, ang = (0.15 + Math.random() * 0.55) * Math.PI, dist = 150 + Math.random() * 90;
+      const x = Math.max(150, Math.min(W - 150, r.left + r.width / 2 + side * Math.abs(Math.cos(ang)) * dist * 1.6));
+      const y = Math.max(140, Math.min(H - 80, r.top - Math.sin(ang) * dist * 0.7));
+      const size = Math.min(1.6, 1 + combo * 0.06);
+      const pop = h(`<div class="cheer-pop"><b></b><span></span></div>`);
+      $("b", pop).textContent = pick(CHEER_WORDS);
+      $("span", pop).textContent = pick(CHEER_FACES);
+      pop.style.cssText = `left:${x}px;top:${y}px;--rot:${(Math.random() * 24 - 12).toFixed(1)}deg;--s:${size}`;
+      layer.appendChild(pop);
+      cheerKeep(cheerPops, pop, CHEER_MAX_POPS);
+    }
     if (combo >= 2) {
       let c = $(".cheer-combo", layer);
       if (!c) { c = h(`<div class="cheer-combo"></div>`); layer.appendChild(c); }
       c.textContent = `COMBO ×${combo} ${combo >= 10 ? "(ﾉ≧∀≦)ﾉ" : combo >= 5 ? "(˶˃ ᵕ ˂˶)" : "♡"}`;
       c.style.cssText = `left:${Math.max(120, Math.min(W - 120, r.left + r.width / 2))}px;top:${Math.max(50, r.top - 260)}px;--s:${Math.min(1.8, 0.9 + combo * 0.08)}`;
-      c.classList.remove("hit"); void c.offsetWidth; c.classList.add("hit");
+      if (!still) {
+        // restarted without forcing a layout (the old remove/offsetWidth/add trick cost a full reflow per press)
+        c._hit?.cancel();
+        const s = Math.min(1.8, 0.9 + combo * 0.08);
+        c._hit = c.animate([{ transform: `rotate(-8deg) scale(${s * 1.45})` }, { transform: `rotate(-8deg) scale(${s})` }],
+          { duration: 350, easing: "cubic-bezier(.3, 1.8, .5, 1)" });
+      }
       clearTimeout(c._t); c._t = setTimeout(() => c.remove(), 2200);
     }
     // a few little hearts and sparkles fly out of the button
-    for (let i = 0; i < 6; i++) {
-      const s = h(`<i class="cheer-spark">${pick(["♡", "✧", "♡", "⋆", "˚"])}</i>`);
-      const a = Math.random() * Math.PI * 2, d = 40 + Math.random() * 60;
-      s.style.cssText = `left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;--dx:${(Math.cos(a) * d).toFixed(0)}px;--dy:${(Math.sin(a) * d - 30).toFixed(0)}px`;
-      layer.appendChild(s);
-      setTimeout(() => s.remove(), 900);
+    if (!still && now - lastSpark >= CHEER_SPARK_GAP) {
+      lastSpark = now;
+      for (let i = 0; i < 6; i++) {
+        const s = h(`<i class="cheer-spark">${pick(["♡", "✧", "♡", "⋆", "˚"])}</i>`);
+        const a = Math.random() * Math.PI * 2, d = 40 + Math.random() * 60;
+        s.style.cssText = `left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;--dx:${(Math.cos(a) * d).toFixed(0)}px;--dy:${(Math.sin(a) * d - 30).toFixed(0)}px`;
+        layer.appendChild(s);
+        cheerKeep(cheerSparks, s, CHEER_MAX_SPARKS);
+      }
     }
     // the bar it belongs to does a little happy hop
-    const bar = from.closest(".progress, .yt-progress, .job, .upd") || from;
-    bar.classList.remove("cheered"); void bar.offsetWidth; bar.classList.add("cheered");
+    if (!still && now - lastHop >= 120) {
+      lastHop = now;
+      const bar = from.closest(".progress, .yt-progress, .job, .upd") || from;
+      bar._hop?.cancel();
+      bar._hop = bar.animate([{ transform: "none" }, { transform: "translateY(-5px) scale(1.03)", offset: 0.3 }, { transform: "none" }],
+        { duration: 450, easing: "cubic-bezier(.3, 1.6, .5, 1)" });
+    }
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-cheer]");

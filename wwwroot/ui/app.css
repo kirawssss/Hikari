@@ -564,7 +564,7 @@ body.ui-frozen *, body.ui-frozen *::before, body.ui-frozen *::after { animation-
 @keyframes cheerHop { 30% { transform: translateY(-5px) scale(1.03); } 100% { transform: none; } }
 #cheers { position: fixed; inset: 0; pointer-events: none; z-index: 9999; overflow: hidden; }
 .cheer-pop { position: absolute; translate: -50% -50%; display: flex; flex-direction: column; align-items: center; gap: 2px; font-variant-emoji: text;
-  transform: rotate(var(--rot)) scale(var(--s)); animation: cheerPop 1.7s cubic-bezier(.2, .9, .3, 1) forwards; }
+  transform: rotate(var(--rot)) scale(var(--s)); animation: cheerPop 1.7s cubic-bezier(.2, .9, .3, 1) forwards; will-change: transform, opacity; }
 .cheer-pop b, .cheer-combo { font-weight: 900; font-style: italic; letter-spacing: -.01em; color: #ffd1e8;
   -webkit-text-stroke: 1.5px #e0679d; paint-order: stroke fill; text-shadow: 0 3px 0 #b8487c, 0 6px 18px rgba(255, 105, 180, .45); }
 .cheer-pop b { font-size: 34px; white-space: nowrap; }
@@ -580,7 +580,7 @@ body.ui-frozen *, body.ui-frozen *::before, body.ui-frozen *::after { animation-
 .cheer-combo.hit { animation: comboHit .35s cubic-bezier(.3, 1.8, .5, 1); }
 @keyframes comboHit { 0% { transform: rotate(-8deg) scale(calc(var(--s) * 1.45)); } 100% { transform: rotate(-8deg) scale(var(--s)); } }
 .cheer-spark { position: absolute; translate: -50% -50%; font-style: normal; font-size: 16px; color: #ffc2de; text-shadow: 0 0 8px rgba(255, 140, 200, .8);
-  animation: cheerSpark .9s ease-out forwards; font-variant-emoji: text; }
+  animation: cheerSpark .9s ease-out forwards; font-variant-emoji: text; will-change: transform, opacity; }
 @keyframes cheerSpark { to { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(.6); } }
 @media (prefers-reduced-motion: reduce) {
   .cheer-pop { animation: cheerFade 1.7s forwards; } .cheer-spark { display: none; } .cheered, .cheer-combo.hit { animation: none; }
