@@ -1815,7 +1815,9 @@ hikari.on("media", (m) => {
       this.cuts = []; this.cutPool = [];
       this.cutOv = document.createElementNS("http://www.w3.org/2000/svg", "svg"); this.cutOv.setAttribute("class", "wcutov");
       this.cutOv.setAttribute("viewBox", "0 0 1000 1000"); this.cutOv.setAttribute("preserveAspectRatio", "none");
-      this.layer.append(this.cutOv);
+      // the same zones, under every widget: in the editor a click on a zone picks its cutout
+      this.cutHit = this.cutOv.cloneNode(false); this.cutHit.setAttribute("class", "wcuthit");
+      this.layer.append(this.cutHit, this.cutOv);
     }
 
     setUnit(u) { this.u = u; this.layer.style.setProperty("--u", String(u)); this.dpr = window.devicePixelRatio || 1; }
@@ -1926,12 +1928,15 @@ hikari.on("media", (m) => {
       this.list.forEach((w2, i) => {
         if (w2.type !== "cutout" || w2.hidden) return;
         const ds = ((w2.p && w2.p.shapes) || []).map(cutPath).filter(Boolean);
-        if (ds.length) cuts.push({ idx: i, ds, soft: num(w2.p.soft, 0.5) });
+        if (ds.length) cuts.push({ idx: i, id: w2.id, ds, soft: num(w2.p.soft, 0.5) });
       });
       const key = JSON.stringify(cuts) + Math.round(ar * 100);
       if (key === this.cutKey) return;
       this.cutKey = key;
-      this.cutOv.innerHTML = cuts.map((c, k) => c.ds.map((d) => `<path d="${d}" class="c${k % 4}"/>`).join("")).join("");
+      const paths = (cls) => cuts.map((c, k) => c.ds.map((d, z) => `<path d="${d}" class="${cls(k)}" data-cut="${c.id}" data-z="${z}"/>`).join("")).join("");
+      this.cutOv.innerHTML = paths((k) => "c" + (k % 4));
+      this.cutHit.innerHTML = paths(() => "");
+      this.markCut(this.cutSel);
       cuts.forEach((c, k) => {
         const el = (c.el = this.cutPool[k] ||= Object.assign(document.createElement("div"), { className: "wback" }));
         el.style.zIndex = String(c.idx + 1);
@@ -1951,6 +1956,15 @@ hikari.on("media", (m) => {
       this.cutOn = cuts.length > 0; this.cutTf = "";
       this.moveCut();
     }
+    /** Editor: highlights the zones of the selected cutout (and the one zone picked, if any). */
+    markCut(sel) {
+      this.cutSel = sel;
+      for (const p of this.cutOv.children) {
+        const on = !!sel && p.dataset.cut === sel.id;
+        p.classList.toggle("sel", on);
+        p.classList.toggle("zone", on && sel.z != null && +p.dataset.z === sel.z);
+      }
+    }
     /** The shapes stay glued to the wallpaper: same zoom and shift as the picture (parallax, ken burns…). */
     moveCut() {
       if (!this.cutOn) return;
@@ -1965,7 +1979,7 @@ hikari.on("media", (m) => {
         b.maskSize = b.webkitMaskSize = `${sw}px ${sh}px`;
         b.maskPosition = b.webkitMaskPosition = `${px}px ${py}px`;
       }
-      this.cutOv.style.transform = `translate(${px}px, ${py}px) scale(${s.toFixed(4)})`;
+      this.cutOv.style.transform = this.cutHit.style.transform = `translate(${px}px, ${py}px) scale(${s.toFixed(4)})`;
     }
 
     mount(w2, idx, noEnter, replace) {

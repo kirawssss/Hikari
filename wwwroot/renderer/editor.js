@@ -208,6 +208,9 @@
   function select(ids, add) {
     ids = ids.filter(Boolean);
     E.sel = add ? [...new Set(E.sel.concat(ids))] : ids;
+    const cw = E.sel.length === 1 && byId(E.sel[0])?.type === "cutout" ? E.sel[0] : null;
+    if (!cw || (E.cutZone && E.cutZone.id !== cw)) E.cutZone = null;
+    R.eng.markCut(cw ? { id: cw, z: E.cutZone ? E.cutZone.z : null } : null);
     drawBoxes(); renderRight(); if (E.left === "layers") renderLeft();
   }
 
@@ -326,7 +329,12 @@
       if (!E || E.test || e.button !== 0) return;
       const handle = e.target.closest(".hd");
       if (handle) { startHandle(e, handle); return; }
-      const wEl = e.target.closest("#wlayer .w");
+      // a cutout is picked by its chip or by one of its zones
+      const zoneEl = e.target.closest("#wlayer [data-cut]");
+      const wEl = e.target.closest("#wlayer .w") || (zoneEl && R.eng.inst.get(zoneEl.dataset.cut)?.el);
+      // the zone under the pointer of the cutout already selected counts too, even under other widgets
+      const zAt = zoneEl || document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.dataset && el.dataset.cut && E.sel.includes(el.dataset.cut));
+      E.cutZone = zAt ? { id: zAt.dataset.cut, z: +zAt.dataset.z } : null;
       if (!wEl || !scr.contains(wEl)) {
         if (e.target.closest("#ed-left, #ed-right, #ed-bar, .ed-modal")) return;
         if (scr.contains(e.target) || e.target.closest("#ed-ov")) { select([]); }
@@ -338,7 +346,8 @@
       // back to the top). The switch happens on release, so the selected widget can still be dragged.
       if (!e.shiftKey && !e.ctrlKey && E.sel.length) {
         const stack = [...new Set(document.elementsFromPoint(e.clientX, e.clientY)
-          .map((el) => el.closest("#wlayer .w")).filter((el) => el && scr.contains(el) && getComputedStyle(el).visibility !== "hidden")
+          .map((el) => el.closest("#wlayer .w") || (el.closest("#wlayer [data-cut]") && R.eng.inst.get(el.closest("#wlayer [data-cut]").dataset.cut)?.el))
+          .filter((el) => el && scr.contains(el) && (getComputedStyle(el).visibility !== "hidden" || el.classList.contains("t-cutout")))
           .map((el) => el.dataset.id))].filter((x) => byId(x) && !byId(x).hidden);
         const at = stack.findIndex((x) => E.sel.includes(x));
         if (at >= 0 && stack.length > 1) {
@@ -351,6 +360,8 @@
             const up = (ev) => {
               document.removeEventListener("pointerup", up, true);
               if (Math.hypot(ev.clientX - x0, ev.clientY - y0) >= 3) return;
+              const zEl = document.elementsFromPoint(x0, y0).find((el) => el.dataset && el.dataset.cut === next);
+              E.cutZone = zEl ? { id: next, z: +zEl.dataset.z } : null;
               select(e.altKey ? [next] : groupIds(next));
               const nw = byId(next);
               toast(`« ${layerName(nw)} » sélectionné ${k >= stack.length ? "(retour au-dessus)" : "(en dessous)"}`, "open");
@@ -362,6 +373,7 @@
       const ids = e.altKey ? [id] : groupIds(id);
       if (e.shiftKey || e.ctrlKey) { E.sel.includes(id) ? select(E.sel.filter((x) => !ids.includes(x))) : select(ids, true); return; }
       if (!E.sel.includes(id) || (e.altKey && E.sel.length > 1)) select(ids);
+      else if (E.cutZone && E.cutZone.id === id) { R.eng.markCut({ id, z: E.cutZone.z }); renderRight(); }
       const w = byId(id);
       if (!w || w.locked) return;
       startMove(e);
@@ -430,7 +442,7 @@
 
   function startMove(e) {
     const p0 = screenPt(e), ws = selW().filter((w) => !w.locked);
-    const start = ws.map((w) => ({ w, x: w.x, y: w.y }));
+    const start = ws.map((w) => ({ w, x: w.x, y: w.y, shapes: w.type === "cutout" ? clone(w.p.shapes || []) : null }));
     const main = byId(E.sel[0]) || ws[0];
     const r0 = relRect(main.id);
     const others = list().filter((w) => !E.sel.includes(w.id) && !w.hidden).map((w) => relRect(w.id)).filter(Boolean);
@@ -461,7 +473,11 @@
         if (by) { dy += by.d; lines.push(["y", by.c]); }
       }
       if (ev.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
-      for (const s of start) { s.w.x = clamp(s.x + dx / p.W, -0.2, 1.2); s.w.y = clamp(s.y + dy / p.H, -0.2, 1.2); R.eng.restyle(s.w.id); }
+      for (const s of start) {
+        s.w.x = clamp(s.x + dx / p.W, -0.2, 1.2); s.w.y = clamp(s.y + dy / p.H, -0.2, 1.2); R.eng.restyle(s.w.id);
+        if (s.shapes) { const mx = (s.w.x - s.x), my = (s.w.y - s.y); s.w.p.shapes = s.shapes.map((z) => z.map(([x, y]) => [+(x + mx).toFixed(4), +(y + my).toFixed(4)])); }
+      }
+      if (start.some((s) => s.shapes)) R.eng.restack();
       guides(lines);
       drawBoxes();
       if (E.tab === "pos") updatePosFields();
@@ -732,6 +748,12 @@
       btn("Annuler la dernière", "reset", () => { if (!n) return; snapshot(); w.p.shapes = w.p.shapes.slice(0, -1); changed(w, "full"); renderRight(); }, n ? "" : "dim"),
       btn("Tout effacer", "minus", () => { if (!n) return; snapshot(); w.p.shapes = []; changed(w, "full"); renderRight(); }, n ? "danger" : "dim"),
     );
+    // the zone clicked on the screen can go on its own
+    const zi = E.cutZone && E.cutZone.id === w.id ? E.cutZone.z : null;
+    if (zi != null && zi < n) row.prepend(btn(`Supprimer la zone cliquée`, "minus", () => {
+      snapshot(); w.p.shapes = w.p.shapes.filter((_, i) => i !== zi); E.cutZone = null;
+      changed(w, "full"); R.eng.markCut({ id: w.id, z: null }); renderRight();
+    }, "danger"));
     return box;
   }
   /** The cutout everything is drawn into: the highest one, or a new one on top of every widget. */

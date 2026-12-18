@@ -604,6 +604,11 @@ iframe.hw { border: 0; display: block; background: transparent; color-scheme: no
 .wcutov { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 100000; display: none; transform-origin: 0 0; overflow: visible; }
 body.editing:not(.ed-test):not(.ed-clean) .wcutov { display: block; }
 .wcutov path { fill: rgba(244, 114, 182, .16); stroke: #f472b6; stroke-width: 2; stroke-dasharray: 7 5; vector-effect: non-scaling-stroke; }
+.wcuthit { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 0; display: none; pointer-events: none; transform-origin: 0 0; overflow: visible; }
+body.editing:not(.ed-test):not(.ed-clean):not(.ed-drawing) .wcuthit { display: block; }
+.wcuthit path { fill: transparent; stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; pointer-events: visiblePainted; cursor: pointer; }
+.wcutov path.sel { stroke: #fff; stroke-dasharray: none; stroke-width: 2.5; fill-opacity: .55; }
+.wcutov path.zone { stroke: #fff; stroke-width: 4; filter: drop-shadow(0 0 6px rgba(255, 255, 255, .8)); }
 .wcutov .c1 { fill: rgba(34, 211, 238, .16); stroke: #22d3ee; } .wcutov .c2 { fill: rgba(250, 204, 21, .16); stroke: #facc15; } .wcutov .c3 { fill: rgba(74, 222, 128, .16); stroke: #4ade80; }
 .cut-chip { display: inline-flex; align-items: center; gap: .45em; padding: .4em .8em; border-radius: 99em; font: 600 14px Outfit, system-ui; color: #fff; background: rgba(244, 114, 182, .85); box-shadow: 0 .4em 1em -.4em rgba(0, 0, 0, .6); text-shadow: none; }
 body:not(.editing) .t-cutout, body.ed-test .t-cutout, body.ed-clean .t-cutout { visibility: hidden; }
