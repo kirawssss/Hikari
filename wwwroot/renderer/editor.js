@@ -333,7 +333,32 @@
         return;
       }
       e.preventDefault();
-      const id = wEl.dataset.id;
+      let id = wEl.dataset.id;
+      // Clicking where the selected widget sits picks the one just under it (each click goes one deeper, then
+      // back to the top). The switch happens on release, so the selected widget can still be dragged.
+      if (!e.shiftKey && !e.ctrlKey && E.sel.length) {
+        const stack = [...new Set(document.elementsFromPoint(e.clientX, e.clientY)
+          .map((el) => el.closest("#wlayer .w")).filter((el) => el && scr.contains(el) && getComputedStyle(el).visibility !== "hidden")
+          .map((el) => el.dataset.id))].filter((x) => byId(x) && !byId(x).hidden);
+        const at = stack.findIndex((x) => E.sel.includes(x));
+        if (at >= 0 && stack.length > 1) {
+          id = stack[at];
+          // skip the rest of the selected group
+          let k = at + 1; while (k < stack.length && E.sel.includes(stack[k])) k++;
+          const next = stack[k % stack.length];
+          if (next && !E.sel.includes(next)) {
+            const x0 = e.clientX, y0 = e.clientY;
+            const up = (ev) => {
+              document.removeEventListener("pointerup", up, true);
+              if (Math.hypot(ev.clientX - x0, ev.clientY - y0) >= 3) return;
+              select(e.altKey ? [next] : groupIds(next));
+              const nw = byId(next);
+              toast(`« ${layerName(nw)} » sélectionné ${k >= stack.length ? "(retour au-dessus)" : "(en dessous)"}`, "open");
+            };
+            document.addEventListener("pointerup", up, true);
+          }
+        }
+      }
       const ids = e.altKey ? [id] : groupIds(id);
       if (e.shiftKey || e.ctrlKey) { E.sel.includes(id) ? select(E.sel.filter((x) => !ids.includes(x))) : select(ids, true); return; }
       if (!E.sel.includes(id) || (e.altKey && E.sel.length > 1)) select(ids);
